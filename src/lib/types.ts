@@ -172,6 +172,8 @@ export interface Task {
   title: string;
   /** Local time, HH:MM; null means "any time that day". */
   time: string | null;
+  /** Local time, HH:MM, when the task ends the same day (always after `time`). Missing or null = no end set (older tasks have none); never set without `time`. */
+  endTime?: string | null;
   done: boolean;
   doneAt: number | null;
   goalId: ID | null;
@@ -250,5 +252,5 @@ export interface Note {
   updatedAt: number;
 }
 
-export type TaskPatch = Partial<Pick<Task, 'title' | 'time' | 'goalId' | 'date' | 'priority'>>;
+export type TaskPatch = Partial<Pick<Task, 'title' | 'time' | 'endTime' | 'goalId' | 'date' | 'priority'>>;
 export type GoalPatch = Partial<Pick<Goal, 'title' | 'why' | 'startDate' | 'targetDate' | 'status' | 'measure'>>;

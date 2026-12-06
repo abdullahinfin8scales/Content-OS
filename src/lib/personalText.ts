@@ -130,6 +130,52 @@ export function minutesOf(hhmm: string): number {
   return (h || 0) * 60 + (m || 0);
 }
 
+/** Minutes since midnight → HH:MM, kept inside the day (00:00 … 23:59). */
+export function timeFromMinutes(total: number): string {
+  const m = Math.max(0, Math.min(23 * 60 + 59, Math.round(total)));
+  return `${pad(Math.floor(m / 60))}:${pad(m % 60)}`;
+}
+
+/** "30 min", "1 hr", "1 hr 20 min". */
+export function durationLabel(minutes: number): string {
+  const m = Math.max(0, Math.round(minutes));
+  if (m < 60) return `${m} min`;
+  const h = Math.floor(m / 60);
+  return m % 60 ? `${h} hr ${m % 60} min` : `${h} hr`;
+}
+
+/**
+ * A time range as it is read on a clock: "9:10 – 10:30 AM" (the AM/PM is said
+ * once when both ends share it), "9 – 10 AM", "11 AM – 1:30 PM", "09:10 – 10:30".
+ * Without an end it is just the start.
+ */
+export function rangeLabel(start: string, end?: string | null, opts: { twelveHour?: boolean } = {}): string {
+  if (!end) return clockLabel(start, opts);
+  const twelveHour = opts.twelveHour ?? USES_12H;
+  const sameHalf = minutesOf(start) < 720 === minutesOf(end) < 720; // both before noon, or both after
+  if (twelveHour && sameHalf) {
+    const bare = clockLabel(start, { twelveHour: true, compact: true }).replace(/ [AP]M$/, '');
+    return `${bare} – ${clockLabel(end, { twelveHour: true, compact: true })}`;
+  }
+  return `${clockLabel(start, { ...opts, compact: true })} – ${clockLabel(end, { ...opts, compact: true })}`;
+}
+
+/**
+ * Reads a time typed for an end ("6", "6:30pm"): like `parseTimeText`, but it has
+ * to come after `after` (HH:MM). Without am/pm, a morning hour that would be too
+ * early is read as the afternoon one, so "6" after 5 PM means 6 PM.
+ */
+export function parseTimeAfter(input: string, after: string): string | null {
+  const t = parseTimeText(input);
+  if (!t) return null;
+  if (t > after) return t;
+  if (/[ap]/i.test(input)) return null;
+  const h = Number(t.slice(0, 2));
+  if (h >= 12) return null;
+  const pm = `${pad(h + 12)}${t.slice(2)}`;
+  return pm > after ? pm : null;
+}
+
 /* ------------------------------ Weekdays ------------------------------ */
 
 // 2023-01-01 was a Sunday, so day `d` of that week has getDay() === d.

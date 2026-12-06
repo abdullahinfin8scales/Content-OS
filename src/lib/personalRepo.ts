@@ -2,7 +2,7 @@ import type { ContentDB } from './db';
 import { countWords, emptyDoc, makeExcerpt, toPlainText } from './content';
 import { isISODate, parseISODate, todayISO } from './dates';
 import { uid } from './ids';
-import { hourValue } from './personalText';
+import { hourValue, minutesOf, timeFromMinutes } from './personalText';
 import { withoutUpload } from '../sync/outbox';
 import { TASK_PRIORITIES, type DayLoss, type DayWin, type Goal, type GoalMeasure, type GoalPatch, type ID, type JournalEntry, type NonNegotiable, type Note, type RichNode, type Task, type TaskPatch, type TaskPriority } from './types';
 
@@ -79,6 +79,29 @@ export function byTime(a: Task, b: Task): number {
   const tb = b.time ?? '';
   if (ta !== tb) return ta < tb ? -1 : 1;
   return a.order - b.order || a.createdAt - b.createdAt;
+}
+
+/**
+ * What a task's end becomes when its start changes to `time`: the same length
+ * after the new start ("9:00–10:00" moved to 14:30 is "14:30–15:30"). No time
+ * means no end. An end that would run past 23:59 stops there; one with no room
+ * left is dropped.
+ */
+export function endAfterStartChange(task: Pick<Task, 'time' | 'endTime'>, time: string | null): string | null {
+  if (!time || !task.time || !task.endTime) return null;
+  const length = minutesOf(task.endTime) - minutesOf(task.time);
+  if (length <= 0) return null;
+  const start = minutesOf(time);
+  const end = Math.min(start + length, 23 * 60 + 59);
+  return end > start ? timeFromMinutes(end) : null;
+}
+
+/** An end needs a start before it, on the same day. */
+function checkRange(time: string | null, endTime: string | null): void {
+  if (endTime === null) return;
+  if (!isHHMM(endTime)) throw new PersonalError('Pick a valid end time.');
+  if (time === null) throw new PersonalError('Set a start time before an end time.');
+  if (endTime <= time) throw new PersonalError('The end has to come after the start.');
 }
 
 function cleanTitle(title: string, fallback: string): string {
@@ -293,10 +316,12 @@ export class PersonalRepo {
 
   /* ------------------------------ Tasks ------------------------------ */
 
-  async createTask(input: { date: string; title: string; time?: string | null; goalId?: ID | null; priority?: TaskPriority | null }): Promise<Task> {
+  async createTask(input: { date: string; title: string; time?: string | null; endTime?: string | null; goalId?: ID | null; priority?: TaskPriority | null }): Promise<Task> {
     if (!isISODate(input.date)) throw new PersonalError('A task needs a day.');
     const time = input.time ?? null;
     if (time !== null && !isHHMM(time)) throw new PersonalError('Pick a valid time.');
+    const endTime = input.endTime ?? null;
+    checkRange(time, endTime);
     const priority = input.priority ?? null;
     if (priority !== null && !isTaskPriority(priority)) throw new PersonalError('Pick a valid priority.');
     return this.db.transaction('rw', this.db.tasks, async () => {
@@ -307,6 +332,7 @@ export class PersonalRepo {
         date: input.date,
         title: cleanTitle(input.title, 'Untitled task'),
         time,
+        endTime,
         done: false,
         doneAt: null,
         goalId: input.goalId ?? null,
@@ -321,17 +347,26 @@ export class PersonalRepo {
     });
   }
 
+  /**
+   * Changes a task. A new start time takes the end with it (the length stays),
+   * unless an end is given too; no time means no end. An end has to come after
+   * the start.
+   */
   async updateTask(id: ID, patch: TaskPatch): Promise<void> {
     const task = await this.db.tasks.get(id);
     if (!task) throw new PersonalError('That task no longer exists.');
-    if (task.nnId && (patch.title !== undefined || patch.time !== undefined || patch.date !== undefined || patch.priority !== undefined)) {
+    if (task.nnId && (patch.title !== undefined || patch.time !== undefined || patch.endTime !== undefined || patch.date !== undefined || patch.priority !== undefined)) {
       throw new PersonalError('Change a non-negotiable from the Non-negotiables page.');
     }
     const next: Partial<Task> = { updatedAt: Date.now() };
     if (patch.title !== undefined) next.title = cleanTitle(patch.title, task.title);
-    if (patch.time !== undefined) {
-      if (patch.time !== null && !isHHMM(patch.time)) throw new PersonalError('Pick a valid time.');
-      next.time = patch.time;
+    if (patch.time !== undefined || patch.endTime !== undefined) {
+      const time = patch.time !== undefined ? patch.time : task.time;
+      if (time !== null && !isHHMM(time)) throw new PersonalError('Pick a valid time.');
+      const endTime = patch.endTime !== undefined ? patch.endTime : patch.time !== undefined ? endAfterStartChange(task, time) : (task.endTime ?? null);
+      checkRange(time, endTime);
+      next.time = time;
+      next.endTime = endTime;
     }
     if (patch.date !== undefined) {
       if (!isISODate(patch.date)) throw new PersonalError('Pick a valid day.');
@@ -343,6 +378,24 @@ export class PersonalRepo {
       next.priority = patch.priority;
     }
     await this.db.tasks.update(id, next);
+  }
+
+  /**
+   * Puts one of the user's tasks at an exact time on the day, from `time` to
+   * `endTime` (or with no end). Used when a block is dragged or stretched.
+   * Returns false when it was already there, or the task is gone.
+   */
+  async scheduleTask(id: ID, slot: { time: string; endTime: string | null }): Promise<boolean> {
+    if (!isHHMM(slot.time)) throw new PersonalError('Pick a valid time.');
+    checkRange(slot.time, slot.endTime);
+    return this.db.transaction('rw', this.db.tasks, async () => {
+      const task = await this.db.tasks.get(id);
+      if (!task) return false;
+      if (task.nnId) throw new PersonalError('Change a non-negotiable from the Non-negotiables page.');
+      if (task.time === slot.time && (task.endTime ?? null) === slot.endTime) return false;
+      await this.db.tasks.update(id, { time: slot.time, endTime: slot.endTime, updatedAt: Date.now() });
+      return true;
+    });
   }
 
   async setDone(id: ID, done: boolean): Promise<void> {
@@ -398,7 +451,7 @@ export class PersonalRepo {
       if (lo !== -Infinity && hi !== Infinity) order = (lo + hi) / 2;
       else if (lo !== -Infinity) order = lo + 1;
       else if (hi !== Infinity) order = hi - 1;
-      await this.db.tasks.update(id, { time, order, updatedAt: Date.now() });
+      await this.db.tasks.update(id, { time, endTime: endAfterStartChange(task, time), order, updatedAt: Date.now() });
       return true;
     });
   }

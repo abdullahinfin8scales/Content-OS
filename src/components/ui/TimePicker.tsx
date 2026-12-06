@@ -1,7 +1,7 @@
 import { Check, Clock } from 'lucide-react';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { clockLabel, matchTimes, parseTimeText, TIME_SLOTS } from '../../lib/personalText';
+import { clockLabel, matchTimes, parseTimeAfter, parseTimeText, TIME_SLOTS } from '../../lib/personalText';
 import { cx } from './Button';
 
 type Variant = 'chip' | 'field' | 'inline';
@@ -16,6 +16,9 @@ const BUTTON: Record<Variant, string> = {
  * Google-Calendar-style time picker: click to open a list of times in
  * 15-minute steps, scrolled to the chosen (or a suggested) time. Typing
  * ("6", "6:30pm", "18:30") jumps to matching times; Enter picks.
+ *
+ * As the "to" of a range, `min` offers only times after the start, and `detail`
+ * can write a hint beside each ("1 hr 30 min").
  */
 export function TimePicker({
   value,
@@ -30,6 +33,9 @@ export function TimePicker({
   defaultOpen,
   onClose,
   className,
+  min,
+  detail,
+  iconless,
 }: {
   value: string | null;
   onChange: (value: string | null) => void;
@@ -47,6 +53,12 @@ export function TimePicker({
   defaultOpen?: boolean;
   onClose?: () => void;
   className?: string;
+  /** Only offer times after this one (HH:MM). Typed times are read as after it too ("6" after 5 PM is 6 PM). */
+  min?: string;
+  /** A hint written beside each time in the list. */
+  detail?: (value: string) => string | undefined;
+  /** Leave the clock icon off the button (the second half of a range). */
+  iconless?: boolean;
 }) {
   const [open, setOpen] = useState(!!defaultOpen);
   const button = useRef<HTMLButtonElement>(null);
@@ -75,7 +87,7 @@ export function TimePicker({
           className,
         )}
       >
-        <Clock size={variant === 'chip' ? 13 : 15} className="shrink-0" />
+        {!iconless && <Clock size={variant === 'chip' ? 13 : 15} className="shrink-0" />}
         <span className={cx(value && 'tabular-nums')}>{value ? clockLabel(value) : placeholder}</span>
       </button>
       {open && (
@@ -86,6 +98,8 @@ export function TimePicker({
           allowClear={allowClear}
           clearLabel={clearLabel}
           emptyChosen={emptyChosen}
+          min={min}
+          detail={detail}
           onPick={(v) => {
             onChange(v);
             close(true);
@@ -107,6 +121,8 @@ function TimeList({
   allowClear,
   clearLabel,
   emptyChosen,
+  min,
+  detail,
   onPick,
   onDismiss,
 }: {
@@ -116,6 +132,8 @@ function TimeList({
   allowClear?: boolean;
   clearLabel: string;
   emptyChosen?: boolean;
+  min?: string;
+  detail?: (value: string) => string | undefined;
   onPick: (value: string | null) => void;
   onDismiss: (refocus: boolean) => void;
 }) {
@@ -126,13 +144,16 @@ function TimeList({
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
 
   // The chosen time stays in the list even when it isn't on a quarter hour.
-  const slots = useMemo(() => (value && !TIME_SLOTS.includes(value) ? [...TIME_SLOTS, value].sort() : TIME_SLOTS), [value]);
+  const slots = useMemo(() => {
+    const all = value && !TIME_SLOTS.includes(value) ? [...TIME_SLOTS, value].sort() : TIME_SLOTS;
+    return min ? all.filter((s) => s > min) : all;
+  }, [value, min]);
   const options = useMemo<(string | null)[]>(() => {
     const matches = matchTimes(query, slots);
-    const typed = parseTimeText(query);
+    const typed = min ? parseTimeAfter(query, min) : parseTimeText(query);
     const times = typed && !matches.includes(typed) ? [typed, ...matches] : matches;
     return allowClear && !query ? [null, ...times] : times;
-  }, [query, slots, allowClear]);
+  }, [query, slots, allowClear, min]);
 
   const start = useMemo(() => {
     if (query) return 0;
@@ -194,6 +215,7 @@ function TimeList({
   return createPortal(
     <div
       ref={panel}
+      data-layer=""
       className="fixed z-[70] flex flex-col overflow-hidden rounded-xl border border-line-strong bg-overlay shadow-pop animate-pop"
       style={{ left: pos.left, top: pos.top, width: WIDTH, maxHeight: HEIGHT }}
     >
@@ -228,7 +250,11 @@ function TimeList({
         className="h-10 shrink-0 border-b border-line bg-transparent px-3 text-[13.5px] text-fg outline-none placeholder:text-fg-3"
       />
       <div ref={list} id={`${id}-list`} role="listbox" aria-label="Times" className="relative min-h-0 flex-1 overflow-y-auto p-1">
-        {options.length === 0 && <div className="px-3 py-3 text-[12.5px] text-fg-3">Not a time — try “6:30pm” or “18:30”.</div>}
+        {options.length === 0 && (
+          <div className="px-3 py-3 text-[12.5px] text-fg-3">
+            {min ? `Pick a time after ${clockLabel(min)}.` : 'Not a time — try “6:30pm” or “18:30”.'}
+          </div>
+        )}
         {options.map((v, i) => {
           const selected = v === value && (v !== null || !!emptyChosen);
           return (
@@ -247,7 +273,10 @@ function TimeList({
                 v === null && 'text-fg-3',
               )}
             >
-              <span className={cx(v && 'tabular-nums', selected && 'font-medium')}>{v ? clockLabel(v) : clearLabel}</span>
+              <span className={cx(v && 'tabular-nums', selected && 'font-medium')}>
+                {v ? clockLabel(v) : clearLabel}
+                {v && detail && <span className="ml-1.5 text-[12px] font-normal text-fg-3">{detail(v)}</span>}
+              </span>
               {selected && <Check size={14} className="shrink-0" />}
             </div>
           );

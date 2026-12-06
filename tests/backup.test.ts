@@ -138,6 +138,23 @@ describe('backup', () => {
     expect((await b.db.tasks.get(plain.id))!.priority ?? null).toBeNull();
   });
 
+  it('round-trips a task’s end time; an end that is not after its start, or has no start, is dropped', async () => {
+    const a = await fresh();
+    const p = new PersonalRepo(a.db);
+    const block = await p.createTask({ date: '2026-11-20', title: 'Deep work', time: '09:10', endTime: '10:30' });
+    const bad = await p.createTask({ date: '2026-11-20', title: 'Bad end', time: '09:00', endTime: '10:00' });
+    const anytime = await p.createTask({ date: '2026-11-20', title: 'Anytime' });
+
+    const backup = JSON.parse(JSON.stringify(await exportBackup(a.db)));
+    backup.tasks.find((t: { id: string }) => t.id === bad.id).endTime = '08:00';
+    backup.tasks.find((t: { id: string }) => t.id === anytime.id).endTime = '10:00';
+    const b = await fresh();
+    await restoreBackup(b.db, parseBackup(backup));
+    expect(await b.db.tasks.get(block.id)).toMatchObject({ time: '09:10', endTime: '10:30' });
+    expect((await b.db.tasks.get(bad.id))!.endTime ?? null).toBeNull();
+    expect((await b.db.tasks.get(anytime.id))!.endTime ?? null).toBeNull();
+  });
+
   it('drops a task link to a goal that is not in the backup', () => {
     const parsed = parseBackup({
       app: 'infin8-content-os',

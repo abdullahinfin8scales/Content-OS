@@ -243,12 +243,15 @@ function normalizeLosses(v: unknown): DayLoss[] {
 function normalizeTask(raw: unknown, index: number): Task[] {
   if (!isObj(raw) || typeof raw.id !== 'string' || !raw.id || !isISODate(raw.date)) return [];
   const t = Date.now();
+  const time = nullableTime(raw.time);
   return [
     {
       id: raw.id,
       date: raw.date,
       title: str(raw.title, 'Untitled task'),
-      time: nullableTime(raw.time),
+      time,
+      // An end only counts with a start before it.
+      ...(time && isHHMM(raw.endTime) && raw.endTime > time ? { endTime: raw.endTime } : {}),
       done: raw.done === true,
       doneAt: nullableNum(raw.doneAt),
       goalId: nullableStr(raw.goalId),

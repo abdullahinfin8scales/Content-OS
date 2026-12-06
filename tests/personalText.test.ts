@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { daysLeftLabel, daysSummary, parseTaskInput, relativeDayName, weekdayName, weekOrder } from '../src/lib/personalText';
+import { daysLeftLabel, daysSummary, durationLabel, parseTaskInput, parseTimeAfter, rangeLabel, relativeDayName, timeFromMinutes, weekdayName, weekOrder } from '../src/lib/personalText';
 
 describe('parseTaskInput', () => {
   it('reads a time at the end of a task', () => {
@@ -98,5 +98,40 @@ describe('weekdays', () => {
     expect(daysSummary([5, 1, 3], 1)).toBe([1, 3, 5].map(name).join(', '));
     expect(daysSummary([0, 6], 1)).toBe('Weekends');
     expect(daysSummary([0, 3], 1)).toBe(`${name(3)}, ${name(0)}`); // Sunday last when the week starts on Monday
+  });
+});
+
+describe('time ranges', () => {
+  it('writes a range the way a clock reads it, saying AM/PM once when both ends share it', () => {
+    expect(rangeLabel('09:10', '10:30', { twelveHour: true })).toBe('9:10 – 10:30 AM');
+    expect(rangeLabel('09:00', '10:00', { twelveHour: true })).toBe('9 – 10 AM');
+    expect(rangeLabel('13:00', '14:15', { twelveHour: true })).toBe('1 – 2:15 PM');
+    expect(rangeLabel('11:00', '13:30', { twelveHour: true })).toBe('11 AM – 1:30 PM');
+    expect(rangeLabel('00:15', '00:45', { twelveHour: true })).toBe('12:15 – 12:45 AM');
+    expect(rangeLabel('09:10', '10:30', { twelveHour: false })).toBe('09:10 – 10:30');
+  });
+
+  it('is just the start when there is no end', () => {
+    expect(rangeLabel('09:10', null, { twelveHour: true })).toBe('9:10 AM');
+    expect(rangeLabel('09:10', undefined, { twelveHour: false })).toBe('09:10');
+  });
+
+  it('says how long', () => {
+    expect([durationLabel(5), durationLabel(30), durationLabel(60), durationLabel(80), durationLabel(150)]).toEqual(['5 min', '30 min', '1 hr', '1 hr 20 min', '2 hr 30 min']);
+  });
+
+  it('turns minutes into a time of day, kept inside the day', () => {
+    expect([timeFromMinutes(0), timeFromMinutes(550), timeFromMinutes(1439), timeFromMinutes(1500), timeFromMinutes(-5)]).toEqual(['00:00', '09:10', '23:59', '23:59', '00:00']);
+  });
+
+  it('reads a typed end as coming after the start, taking the afternoon hour when the morning one is too early', () => {
+    expect(parseTimeAfter('6', '17:00')).toBe('18:00'); // 6 after 5 PM is 6 PM
+    expect(parseTimeAfter('6:30', '17:00')).toBe('18:30');
+    expect(parseTimeAfter('11', '09:00')).toBe('11:00');
+    expect(parseTimeAfter('10:30am', '09:10')).toBe('10:30');
+    expect(parseTimeAfter('6am', '17:00')).toBeNull(); // am said, and it is before
+    expect(parseTimeAfter('9', '09:00')).toBe('21:00');
+    expect(parseTimeAfter('13', '14:00')).toBeNull();
+    expect(parseTimeAfter('nope', '09:00')).toBeNull();
   });
 });

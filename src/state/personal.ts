@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { formatDate, todayISO } from '../lib/dates';
 import type { DayItemKind } from '../lib/personalRepo';
 import { relativeDayName } from '../lib/personalText';
+import type { DropLanding } from '../lib/schedule';
 import { navigate, parseHash, paths } from '../lib/router';
 import type { Goal, NonNegotiable, Note, Task } from '../lib/types';
 import { reportError } from './actions';
@@ -149,6 +150,13 @@ export async function skipNonNegWithUndo(nn: Pick<NonNegotiable, 'id' | 'title'>
   } catch (err) {
     reportError(err);
   }
+}
+
+/** Applies a drop: an exact time on the day's grid, or a place in the Anytime list. Returns whether anything changed. */
+export function dropTask(id: string, landing: DropLanding): Promise<boolean> {
+  return landing.kind === 'time'
+    ? personal.scheduleTask(id, { time: landing.time, endTime: landing.endTime })
+    : personal.placeTask(id, { hour: null, afterId: landing.afterId, beforeId: landing.beforeId });
 }
 
 /** "yesterday", "today", "tomorrow", or a date like "Mon, Nov 23". */

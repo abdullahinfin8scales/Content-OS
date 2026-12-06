@@ -79,6 +79,7 @@ export function MenuHost() {
     <div
       ref={ref}
       role="menu"
+      data-layer=""
       className="fixed z-[70] rounded-xl border border-line-strong bg-overlay p-1 shadow-pop animate-pop"
       style={{ left: pos?.left ?? -9999, top: pos?.top ?? -9999, minWidth: menu.minWidth ?? 200, visibility: pos ? 'visible' : 'hidden' }}
       onContextMenu={(e) => e.preventDefault()}

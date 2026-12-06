@@ -276,6 +276,99 @@ describe('tasks', () => {
     await expect(p.updateTask(nnTaskId(gym.id, TODAY), { priority: 'low' })).rejects.toThrow(/Non-negotiables/);
   });
 
+  describe('a task’s end time', () => {
+    const times = async (id: string) => {
+      const t = (await db.tasks.get(id))!;
+      return [t.time, t.endTime ?? null];
+    };
+
+    it('is saved with a task, and an end needs a start before it', async () => {
+      const t = await p.createTask({ date: TODAY, title: 'Deep work', time: '09:10', endTime: '10:30' });
+      expect(await times(t.id)).toEqual(['09:10', '10:30']);
+      expect((await p.createTask({ date: TODAY, title: 'Plain', time: '09:00' })).endTime).toBeNull();
+      await expect(p.createTask({ date: TODAY, title: 'X', time: '09:00', endTime: '09:00' })).rejects.toThrow(/after the start/);
+      await expect(p.createTask({ date: TODAY, title: 'X', time: '09:00', endTime: '08:30' })).rejects.toThrow(/after the start/);
+      await expect(p.createTask({ date: TODAY, title: 'X', endTime: '10:00' })).rejects.toThrow(/start time/);
+      await expect(p.createTask({ date: TODAY, title: 'X', time: '09:00', endTime: '25:00' })).rejects.toThrow(/valid end/);
+    });
+
+    it('moves with the start, so the length stays', async () => {
+      const t = await p.createTask({ date: TODAY, title: 'Deep work', time: '09:00', endTime: '10:30' });
+      await p.updateTask(t.id, { time: '14:15' });
+      expect(await times(t.id)).toEqual(['14:15', '15:45']);
+      await p.updateTask(t.id, { title: 'Deep work 2' }); // other edits leave it alone
+      expect(await times(t.id)).toEqual(['14:15', '15:45']);
+      // Unless the end is given too.
+      await p.updateTask(t.id, { time: '16:00', endTime: '16:20' });
+      expect(await times(t.id)).toEqual(['16:00', '16:20']);
+    });
+
+    it('can be set, changed and cleared on its own, but never before the start', async () => {
+      const t = await p.createTask({ date: TODAY, title: 'Call', time: '09:00' });
+      await p.updateTask(t.id, { endTime: '09:45' });
+      expect(await times(t.id)).toEqual(['09:00', '09:45']);
+      await expect(p.updateTask(t.id, { endTime: '08:59' })).rejects.toThrow(/after the start/);
+      await expect(p.updateTask(t.id, { endTime: '09:00' })).rejects.toThrow(/after the start/);
+      await p.updateTask(t.id, { endTime: null });
+      expect(await times(t.id)).toEqual(['09:00', null]);
+      const anytime = await p.createTask({ date: TODAY, title: 'Someday' });
+      await expect(p.updateTask(anytime.id, { endTime: '10:00' })).rejects.toThrow(/start time/);
+    });
+
+    it('goes when the task goes to Anytime, and stops at the end of the day when the start moves late', async () => {
+      const t = await p.createTask({ date: TODAY, title: 'Call', time: '09:00', endTime: '10:00' });
+      await p.updateTask(t.id, { time: '23:30' });
+      expect(await times(t.id)).toEqual(['23:30', '23:59']);
+      await p.updateTask(t.id, { time: '23:59' }); // no room left for an end
+      expect(await times(t.id)).toEqual(['23:59', null]);
+      await p.updateTask(t.id, { time: '08:00', endTime: '09:00' });
+      await p.updateTask(t.id, { time: null });
+      expect(await times(t.id)).toEqual([null, null]);
+    });
+
+    it('follows a drop: carried to another hour, and gone in Anytime', async () => {
+      const t = await p.createTask({ date: TODAY, title: 'Call', time: '09:00', endTime: '10:00' });
+      await p.placeTask(t.id, { hour: 14, afterId: null, beforeId: null });
+      expect(await times(t.id)).toEqual(['14:00', '15:00']);
+      await p.placeTask(t.id, { hour: null, afterId: null, beforeId: null });
+      expect(await times(t.id)).toEqual([null, null]);
+    });
+
+    it('survives moving to another day', async () => {
+      const t = await p.createTask({ date: TODAY, title: 'Call', time: '09:00', endTime: '10:00' });
+      await p.moveTaskToDay(t.id, TOMORROW);
+      expect(await db.tasks.get(t.id)).toMatchObject({ date: TOMORROW, time: '09:00', endTime: '10:00' });
+    });
+
+    it('is left alone on a non-negotiable’s copy', async () => {
+      const gym = await p.createNonNeg({ title: 'Gym', time: '06:00' });
+      await p.ensureDay(TODAY, TODAY);
+      await expect(p.updateTask(nnTaskId(gym.id, TODAY), { endTime: '07:00' })).rejects.toThrow(/Non-negotiables/);
+      await expect(p.scheduleTask(nnTaskId(gym.id, TODAY), { time: '07:00', endTime: null })).rejects.toThrow(/Non-negotiables/);
+    });
+  });
+
+  describe('scheduling a task at an exact time', () => {
+    it('puts it from one time to another, from Anytime too, and says whether anything changed', async () => {
+      const t = await p.createTask({ date: TODAY, title: 'Write' });
+      expect(await p.scheduleTask(t.id, { time: '09:22', endTime: '10:07' })).toBe(true);
+      expect(await db.tasks.get(t.id)).toMatchObject({ time: '09:22', endTime: '10:07' });
+      await db.outbox.clear();
+      expect(await p.scheduleTask(t.id, { time: '09:22', endTime: '10:07' })).toBe(false); // already there: nothing written
+      expect(await db.outbox.count()).toBe(0);
+      expect(await p.scheduleTask(t.id, { time: '09:22', endTime: null })).toBe(true); // end removed
+      expect((await db.tasks.get(t.id))!.endTime).toBeNull();
+      expect(await p.scheduleTask('gone', { time: '09:00', endTime: null })).toBe(false);
+    });
+
+    it('refuses a bad time, or an end that is not after the start', async () => {
+      const t = await p.createTask({ date: TODAY, title: 'Write' });
+      await expect(p.scheduleTask(t.id, { time: '9am', endTime: null })).rejects.toThrow(/valid time/);
+      await expect(p.scheduleTask(t.id, { time: '10:00', endTime: '10:00' })).rejects.toThrow(/after the start/);
+      expect((await db.tasks.get(t.id))!.time).toBeNull();
+    });
+  });
+
   describe('dropping a task on the day', () => {
     const names = async (date = TODAY) => (await dayTasks(date)).map((t) => t.title);
 

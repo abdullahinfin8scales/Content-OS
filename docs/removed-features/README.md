@@ -11,6 +11,7 @@ Features taken out of the app, and why. Every agent session loads this list auto
 | [005](005-slash-path-links.md) | 2026-11-09 | `#/doc/<id>` style links | Hosts only pass plain `#name` hashes | `#doc-<id>` links (old ones still open) |
 | [006](006-dashboard-on-empty-workspace.md) | 2026-11-10 | Full dashboard on an empty workspace | Rows of zeros on the first screen | First-space form and "How it fits together" until the first document exists |
 | [007](007-michroma-labels-and-content-home.md) | 2026-11-20 | Michroma labels, Inter, near-black/off-white surfaces, Content OS as the start page | The user asked for soft fonts and pure black/white, and merged Task OS in | Geist, pure #000/#fff tokens, Today at `#`, Content OS Overview at `#content` |
+| [008](008-hour-by-hour-task-list.md) | 2026-12-07 | Today's hour-by-hour task list (tasks as rows inside hour bands, "+ Add at 9 AM") | The user wanted Google-Calendar-style blocks from an exact start to an exact end | Time grid with blocks, drag to move or stretch, From / To editing, click an empty spot to add |
 
 ## Adding an entry
 

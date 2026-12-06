@@ -1,18 +1,12 @@
 import type { Editor } from '@tiptap/react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
-  ArrowDown,
-  ArrowLeft,
   ArrowRight,
-  ArrowUp,
-  ArrowUpToLine,
   CalendarDays,
   CalendarOff,
-  CalendarX,
   Check,
   ChevronLeft,
   ChevronRight,
-  Clock,
   Ellipsis,
   Flag,
   GripVertical,
@@ -22,44 +16,29 @@ import {
   Repeat,
   Sun,
   Target,
-  Trash2,
   TrendingDown,
   Trophy,
-  X,
 } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { TopBar } from '../../components/TopBar';
 import { Button, cx, IconButton } from '../../components/ui/Button';
-import { TimePicker } from '../../components/ui/TimePicker';
-import { addDays, formatLongDate, parseISODate, toISODate, weekStartsOn } from '../../lib/dates';
+import { TimeRange } from '../../components/ui/TimeRange';
+import { formatLongDate, parseISODate, weekStartsOn } from '../../lib/dates';
 import { byTime, nnDays, nnOnDate } from '../../lib/personalRepo';
-import { clockLabel, daysSummary, hourLabel, hourValue, minutesOf, nextQuarterHour, parseTaskInput, relativeDayName, weekdayName } from '../../lib/personalText';
+import { daysSummary, nextQuarterHour, parseTaskInput, rangeLabel, relativeDayName, weekdayName } from '../../lib/personalText';
 import { navigate, paths } from '../../lib/router';
 import type { Goal, NonNegotiable, Task, TaskPriority } from '../../lib/types';
 import { reportError } from '../../state/actions';
 import { openMenu, toast, type MenuItem } from '../../state/feedback';
-import {
-  dayWords,
-  deleteTaskWithUndo,
-  moveTaskWithUndo,
-  removeDayItemWithUndo,
-  removeNonNegWithUndo,
-  skipDayWords,
-  useGoalTasks,
-  useNow,
-  usePersonalLists,
-  useToday,
-} from '../../state/personal';
+import { deleteTaskWithUndo, dropTask, removeDayItemWithUndo, skipDayWords, useGoalTasks, usePersonalLists, useToday } from '../../state/personal';
 import { db, personal } from '../../state/repo';
-import { useSettings } from '../../state/settings';
 import { useUI } from '../../state/ui';
 import { DeleteButton, GoalCard, Page, ProgressBar, SectionLabel, TaskCheck } from './parts';
 import { RichNote } from './RichNote';
 import { openPriorityMenu, PRIORITY, PriorityDot } from './priority';
-import { resetSortStyles, startTaskDrag } from './taskSort';
-
-const shift = (date: string, days: number) => toISODate(addDays(parseISODate(date), days));
-const hourOf = (time: string) => Number(time.slice(0, 2));
+import { Schedule } from './Schedule';
+import { resetDragStyles, startTaskDrag } from './taskDrag';
+import { openTaskMenu, shiftDate as shift } from './taskMenu';
 
 export function DayView({ date }: { date?: string }) {
   const today = useToday();
@@ -199,6 +178,7 @@ export function DayView({ date }: { date?: string }) {
 function AddTaskBar({ day, isToday, goals }: { day: string; isToday: boolean; goals: Goal[] }) {
   const [text, setText] = useState('');
   const [time, setTime] = useState('');
+  const [endTime, setEndTime] = useState<string | null>(null);
   const [goalId, setGoalId] = useState<string | null>(null);
   const [priority, setPriority] = useState<TaskPriority | null>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -214,14 +194,16 @@ function AddTaskBar({ day, isToday, goals }: { day: string; isToday: boolean; go
   const goal = goals.find((g) => g.id === goalId);
   const parsed = parseTaskInput(text);
   const finalTime = time || parsed.time;
+  const finalEnd = finalTime && endTime && endTime > finalTime ? endTime : null;
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (!text.trim()) return;
     try {
-      await personal.createTask({ date: day, title: parsed.title, time: finalTime, goalId, priority });
+      await personal.createTask({ date: day, title: parsed.title, time: finalTime, endTime: finalEnd, goalId, priority });
       setText('');
       setTime('');
+      setEndTime(null);
       setPriority(null);
     } catch (err) {
       reportError(err);
@@ -248,13 +230,15 @@ function AddTaskBar({ day, isToday, goals }: { day: string; isToday: boolean; go
         </Button>
       </div>
       <div className="flex flex-wrap items-center gap-1.5 px-1.5 pt-1 pb-0.5">
-        <TimePicker
+        <TimeRange
           label="Time"
-          value={finalTime}
-          onChange={(v) => setTime(v ?? '')}
-          placeholder="Anytime"
-          allowClear
-          clearLabel="Anytime"
+          start={finalTime}
+          end={finalEnd}
+          onStart={(v) => {
+            setTime(v ?? '');
+            setEndTime((cur) => (cur && v && cur > v ? cur : null));
+          }}
+          onEnd={setEndTime}
           suggest={isToday ? nextQuarterHour() : '09:00'}
         />
         <button
@@ -350,157 +334,41 @@ function Timeline({
   goals: Goal[];
   today: string;
 }) {
-  const dayStart = useSettings((s) => s.dayStart);
-  const dayEnd = useSettings((s) => s.dayEnd);
-  const now = useNow();
-  const [addingAt, setAddingAt] = useState<number | null>(null);
+  const anytime = useMemo(() => tasks.filter((t) => !t.time), [tasks]);
+  const timed = useMemo(() => tasks.filter((t) => t.time), [tasks]);
 
-  const anytime = tasks.filter((t) => !t.time);
-  const timed = tasks.filter((t) => t.time);
-  const byHour = new Map<number, Task[]>();
-  for (const t of timed) {
-    const h = hourOf(t.time!);
-    const list = byHour.get(h);
-    if (list) list.push(t);
-    else byHour.set(h, [t]);
-  }
-  const first = Math.min(dayStart, ...timed.map((t) => hourOf(t.time!)));
-  const last = Math.max(dayEnd, ...timed.map((t) => hourOf(t.time!)));
-  const hours: number[] = [];
-  for (let h = first; h <= last; h++) hours.push(h);
-  const nowMin = now.getHours() * 60 + now.getMinutes();
-  const nowHour = now.getHours();
+  // Each task's place in the Anytime list, for the "Move up / down" menu.
+  const anytimeInfo = useMemo(() => new Map(anytime.map((t, index) => [t.id, { index, size: anytime.length }])), [anytime]);
 
-  // Each task's place inside its own hour block (or the Anytime list), for the "Move up / down" menu.
-  const zoneInfo = useMemo(() => {
-    const zones = new Map<string, Task[]>();
-    for (const t of tasks) {
-      const key = t.time ? `h${hourOf(t.time)}` : 'any';
-      const list = zones.get(key);
-      if (list) list.push(t);
-      else zones.set(key, [t]);
-    }
-    const info = new Map<string, { index: number; size: number }>();
-    for (const list of zones.values()) list.forEach((t, index) => info.set(t.id, { index, size: list.length }));
-    return info;
-  }, [tasks]);
-
-  // A drag leaves a copy of the row at its landing spot until the day re-renders with the task there: clear it then, before paint.
-  useLayoutEffect(() => resetSortStyles(), [tasks]);
-
-  const row = (t: Task) => (
-    <TaskRow
-      key={t.id}
-      task={t}
-      goal={t.goalId ? goalById.get(t.goalId) : undefined}
-      nn={t.nnId ? nnById.get(t.nnId) : undefined}
-      goals={goals}
-      day={day}
-      today={today}
-      zone={zoneInfo.get(t.id)}
-    />
-  );
+  // A drag leaves a preview at its landing spot until the day re-renders with the task there: clear it then, before paint.
+  useLayoutEffect(() => resetDragStyles(), [tasks]);
 
   return (
     <>
       <section className="mb-8" aria-label="Anytime">
         <SectionLabel>Anytime</SectionLabel>
         <div data-drop-zone="anytime" className="space-y-px">
-          {anytime.length === 0 ? <p className="px-2 py-1.5 text-[13px] text-fg-3">Tasks without a time land here.</p> : anytime.map(row)}
+          {anytime.length === 0 ? (
+            <p className="px-2 py-1.5 text-[13px] text-fg-3">Tasks without a time land here.</p>
+          ) : (
+            anytime.map((t) => (
+              <TaskRow
+                key={t.id}
+                task={t}
+                goal={t.goalId ? goalById.get(t.goalId) : undefined}
+                nn={t.nnId ? nnById.get(t.nnId) : undefined}
+                goals={goals}
+                day={day}
+                today={today}
+                zone={anytimeInfo.get(t.id)}
+              />
+            ))
+          )}
         </div>
       </section>
 
-      <section className="mb-12" aria-label="Schedule">
-        <SectionLabel>Schedule</SectionLabel>
-        <div className="border-b border-line">
-          {hours.map((h) => {
-            const items = byHour.get(h) ?? [];
-            const current = isToday && h === nowHour;
-            const before = current ? items.filter((t) => minutesOf(t.time!) <= nowMin) : items;
-            const after = current ? items.filter((t) => minutesOf(t.time!) > nowMin) : [];
-            return (
-              <div key={h} className="group/hour relative flex border-t border-line" data-hour={h}>
-                <div className={cx('flex w-[60px] shrink-0 flex-col items-start gap-1 pt-[11px] text-[12px] tabular-nums sm:w-[72px]', current ? 'font-medium text-fg' : 'text-fg-3')}>
-                  {hourLabel(h)}
-                  {/* In the label column, so it never covers a task's own buttons. */}
-                  {items.length > 0 && addingAt !== h && (
-                    <IconButton
-                      label={`Add at ${hourLabel(h)}`}
-                      size="xs"
-                      className="-ml-1 opacity-0 group-hover/hour:opacity-100 focus-visible:opacity-100 max-lg:hidden"
-                      onClick={() => setAddingAt(h)}
-                    >
-                      <Plus size={13} />
-                    </IconButton>
-                  )}
-                </div>
-                <div data-drop-zone={`hour-${h}`} className="min-w-0 flex-1 py-1">
-                  {before.map(row)}
-                  {current && <NowLine />}
-                  {after.map(row)}
-                  {addingAt === h ? (
-                    <InlineAdd day={day} time={hourValue(h)} onDone={() => setAddingAt(null)} />
-                  ) : items.length === 0 ? (
-                    <button
-                      type="button"
-                      onClick={() => setAddingAt(h)}
-                      className="flex h-8 w-full items-center gap-1.5 rounded-lg px-2 text-left text-[12.5px] text-fg-3 opacity-0 transition-opacity group-hover/hour:opacity-100 hover:bg-hover hover:text-fg focus-visible:opacity-100"
-                    >
-                      <Plus size={13} /> Add at {hourLabel(h)}
-                    </button>
-                  ) : null}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </section>
+      <Schedule day={day} isToday={isToday} tasks={timed} goalById={goalById} nnById={nnById} goals={goals} today={today} />
     </>
-  );
-}
-
-function NowLine() {
-  return (
-    <div className="relative my-1 flex items-center gap-2" aria-label="Now">
-      <span className="h-[7px] w-[7px] shrink-0 rounded-full bg-fg" />
-      <span className="h-px flex-1 bg-fg" />
-      <span className="text-[10.5px] font-medium tracking-wide text-fg uppercase">Now</span>
-    </div>
-  );
-}
-
-function InlineAdd({ day, time, onDone }: { day: string; time: string; onDone: () => void }) {
-  const [text, setText] = useState('');
-  const submit = async () => {
-    const parsed = parseTaskInput(text);
-    if (!parsed.title.trim()) return onDone();
-    try {
-      await personal.createTask({ date: day, title: parsed.title, time: parsed.time ?? time });
-      setText('');
-    } catch (err) {
-      reportError(err);
-    }
-  };
-  return (
-    <div className="flex items-center gap-2 px-2 py-1">
-      <span className="h-[18px] w-[18px] shrink-0 rounded-full border-[1.5px] border-dashed border-fg-3" />
-      <input
-        autoFocus
-        value={text}
-        onChange={(e) => setText(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') void submit();
-          if (e.key === 'Escape') onDone();
-        }}
-        onBlur={() => {
-          if (text.trim()) void submit().then(onDone);
-          else onDone();
-        }}
-        placeholder={`Task at ${clockLabel(time, { compact: true })}`}
-        className="h-7 min-w-0 flex-1 bg-transparent text-[14.5px] text-fg outline-none placeholder:text-fg-3"
-        aria-label={`New task at ${clockLabel(time, { compact: true })}`}
-      />
-    </div>
   );
 }
 
@@ -524,7 +392,7 @@ export function TaskRow({
   showDate?: boolean;
   /** The non-negotiable this task is a copy of, when it is one. */
   nn?: NonNegotiable;
-  /** Set on a day's page: where this task sits in its hour block (or the Anytime list), and how many are there. Your own tasks then get a drag handle. */
+  /** Set on a day's page: where this task sits in the Anytime list, and how many are there. Your own tasks then get a drag handle. */
   zone?: { index: number; size: number };
 }) {
   const rowRef = useRef<HTMLDivElement>(null);
@@ -532,7 +400,8 @@ export function TaskRow({
   const [title, setTitle] = useState(task.title);
   const [timeEdit, setTimeEdit] = useState(false);
   const isNN = !!task.nnId;
-  const exactTime = task.time && !task.time.endsWith(':00') ? task.time : null;
+  // A time worth saying out loud: a range, or a start that is not on the hour (the timeline already shows the hour).
+  const exactTime = task.time && (task.endTime || !task.time.endsWith(':00')) ? rangeLabel(task.time, task.endTime) : null;
 
   const commitTitle = () => {
     setEditing(false);
@@ -545,80 +414,7 @@ export function TaskRow({
   const deleteLabel = isNN ? (upcoming ? `Skip “${task.title}” ${skipWords}` : `Delete “${task.title}” from this day`) : `Delete “${task.title}”`;
   const remove = () => void deleteTaskWithUndo(task, today);
 
-  const menu = (anchor: HTMLElement) => {
-    if (isNN) {
-      const weekday = parseISODate(task.date).getDay();
-      const days = nn ? nnDays(nn) : [];
-      openMenu(
-        anchor,
-        upcoming
-          ? [
-              { label: `Skip ${skipWords}`, icon: <CalendarOff size={14} />, onSelect: remove },
-              ...(nn && days.length > 1
-                ? [
-                    {
-                      label: `Off every ${weekdayName(weekday, 'long')}`,
-                      icon: <CalendarX size={14} />,
-                      onSelect: () => {
-                        personal
-                          .updateNonNeg(nn.id, { days: days.filter((d) => d !== weekday) }, today)
-                          .then(() =>
-                            toast(`“${nn.title}” is off on ${weekdayName(weekday, 'long')}s`, {
-                              action: { label: 'Undo', run: () => void personal.updateNonNeg(nn.id, { days }, today).catch(reportError) },
-                            }),
-                          )
-                          .catch(reportError);
-                      },
-                    },
-                  ]
-                : []),
-              { label: 'Edit non-negotiables', icon: <Repeat size={14} />, onSelect: () => navigate(paths.nonnegotiables()) },
-              { type: 'separator' },
-              { label: 'Remove from every day', icon: <Trash2 size={14} />, danger: true, onSelect: () => void removeNonNegWithUndo({ id: task.nnId!, title: task.title }, today) },
-            ]
-          : [
-              { label: 'Edit non-negotiables', icon: <Repeat size={14} />, onSelect: () => navigate(paths.nonnegotiables()) },
-              { type: 'separator' },
-              { label: 'Delete from this day', icon: <Trash2 size={14} />, danger: true, onSelect: remove },
-            ],
-        { align: 'end', minWidth: 230 },
-      );
-      return;
-    }
-    const prevDay = shift(task.date, -1);
-    const nextDay = shift(task.date, 1);
-    const moveToDay = (to: string) => void moveTaskWithUndo(task, to, today);
-    const moveTo =(to: 'top' | 'up' | 'down') => void personal.moveTask(task.id, to).catch(reportError);
-    openMenu(
-      anchor,
-      [
-        ...(zone && zone.size > 1
-          ? [
-              ...(zone.index > 0 ? [{ label: 'Move to top', icon: <ArrowUpToLine size={14} />, onSelect: () => moveTo('top') }] : []),
-              ...(zone.index > 1 ? [{ label: 'Move up', icon: <ArrowUp size={14} />, onSelect: () => moveTo('up') }] : []),
-              ...(zone.index < zone.size - 1 ? [{ label: 'Move down', icon: <ArrowDown size={14} />, onSelect: () => moveTo('down') }] : []),
-              { type: 'separator' as const },
-            ]
-          : []),
-        { label: task.time ? 'Change time' : 'Set a time', icon: <Clock size={14} />, onSelect: () => setTimeEdit(true) },
-        ...(task.time ? [{ label: 'Make it anytime', icon: <X size={14} />, onSelect: () => void personal.updateTask(task.id, { time: null }).catch(reportError) }] : []),
-        { label: `Move to ${dayWords(prevDay, today)}`, icon: <ArrowLeft size={14} />, onSelect: () => moveToDay(prevDay) },
-        { label: `Move to ${dayWords(nextDay, today)}`, icon: <ArrowRight size={14} />, onSelect: () => moveToDay(nextDay) },
-        ...(task.date !== today && prevDay !== today && nextDay !== today ? [{ label: 'Move to today', icon: <Sun size={14} />, onSelect: () => moveToDay(today) }] : []),
-        ...(goals.length
-          ? [
-              { type: 'separator' as const },
-              { type: 'label' as const, label: 'Goal' },
-              { label: 'No goal', checked: !task.goalId, onSelect: () => void personal.updateTask(task.id, { goalId: null }) },
-              ...goals.map<MenuItem>((g) => ({ label: g.title, checked: g.id === task.goalId, onSelect: () => void personal.updateTask(task.id, { goalId: g.id }) })),
-            ]
-          : []),
-        { type: 'separator' },
-        { label: 'Delete', icon: <Trash2 size={14} />, danger: true, onSelect: remove },
-      ],
-      { align: 'end', minWidth: 220 },
-    );
-  };
+  const menu = (anchor: HTMLElement) => openTaskMenu(anchor, { task, nn, goals, today, zone, onEditTime: () => setTimeEdit(true) });
 
   const priorityButton = (
     <IconButton
@@ -665,7 +461,7 @@ export function TaskRow({
             className={cx('text-[14.5px] leading-6 break-words', task.done ? 'text-fg-3 line-through decoration-fg-4' : 'text-fg', !isNN && 'cursor-text')}
             onClick={() => !isNN && setEditing(true)}
           >
-            {exactTime && <span className="mr-2 text-[12.5px] text-fg-3 tabular-nums">{clockLabel(exactTime)}</span>}
+            {exactTime && <span className="mr-2 text-[12.5px] text-fg-3 tabular-nums">{exactTime}</span>}
             {task.title}
           </div>
         )}
@@ -684,17 +480,20 @@ export function TaskRow({
             )}
             {showDate && <a href={task.date === today ? paths.home() : paths.day(task.date)} className="hover:text-fg">{relativeDayName(task.date, today) ?? task.date}</a>}
             {timeEdit && (
-              <TimePicker
-                defaultOpen
-                label="Task time"
-                value={task.time}
-                onChange={(v) => v !== task.time && void personal.updateTask(task.id, { time: v }).catch(reportError)}
-                onClose={() => setTimeEdit(false)}
-                allowClear
-                clearLabel="Anytime"
-                placeholder="Anytime"
-                suggest={day === today ? nextQuarterHour() : '09:00'}
-              />
+              <>
+                <TimeRange
+                  label="Task"
+                  startOpen
+                  start={task.time}
+                  end={task.endTime ?? null}
+                  suggest={day === today ? nextQuarterHour() : '09:00'}
+                  onStart={(v) => v !== task.time && void personal.updateTask(task.id, { time: v }).catch(reportError)}
+                  onEnd={(v) => void personal.updateTask(task.id, { endTime: v }).catch(reportError)}
+                />
+                <button type="button" onClick={() => setTimeEdit(false)} className="h-7 rounded-lg px-2 text-[12px] text-fg hover:bg-hover">
+                  Done
+                </button>
+              </>
             )}
           </div>
         )}
@@ -711,7 +510,19 @@ export function TaskRow({
             data-tip="Drag to move or reorder"
             data-sort-handle={task.id}
             className="cursor-grab touch-none text-fg-3!"
-            onPointerDown={(e) => rowRef.current && startTaskDrag(e, rowRef.current, (spot) => personal.placeTask(task.id, spot))}
+            onPointerDown={(e) =>
+              rowRef.current &&
+              startTaskDrag(e, rowRef.current, {
+                id: task.id,
+                title: task.title,
+                mode: 'move',
+                onDrop: (landing) =>
+                  dropTask(task.id, landing).catch((err) => {
+                    reportError(err);
+                    return false;
+                  }),
+              })
+            }
             onClick={(e) => e.preventDefault()}
           >
             <GripVertical size={15} />

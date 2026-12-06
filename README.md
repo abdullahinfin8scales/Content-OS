@@ -11,7 +11,7 @@ Pure black / pure white, set in Geist. Switch sections at the top of the sidebar
 
 ## Personal
 
-- **Today** (`#`): the day as an hour timeline. Non-negotiables sit at their time; your own tasks go in between ("Call Sara at 3pm" lands at 3 PM), and tasks without a time go under **Anytime**. A "now" line marks the current time. Active goals show at the top as your daily reminder, with days left. Unfinished tasks from yesterday can be moved over in one click. The day's journal is at the bottom.
+- **Today** (`#`): the day as a time grid, like Google Calendar's day view. Every task with a time is a block from its start to its end: drag it to move it, drag its top or bottom edge to change when it starts or ends, click it to edit **From / To** (to the minute, e.g. 9:22 – 10:07), or click an empty spot to add a task there. Overlapping tasks sit side by side. Non-negotiables sit at their time; "Call Sara at 3pm" lands at 3 PM, and tasks without a time go under **Anytime** (drag one onto the grid to give it a time). A "now" line marks the current time. Active goals show at the top as your daily reminder, with days left. Unfinished tasks from yesterday can be moved over in one click. The day's journal is at the bottom.
 - **Non-negotiables**: add or remove them in one place. Changes apply to today and later days; past days keep their history. Each shows its last 7 days.
 - **Goals**: a title, a date to reach it by, why it matters, and optionally a number to reach (e.g. 4,200 / 10,000 followers). Link any task to a goal; the goal page lists its steps.
 - **Journal** and **Notes**: rich text, saved as you type.
