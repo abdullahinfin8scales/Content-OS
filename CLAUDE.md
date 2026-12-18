@@ -59,7 +59,8 @@ If the two lists below are not shown inline, open `docs/mistakes/README.md` and 
 - `npm run build`: type-check plus production build into `dist/`
 - `npm run build:preview`: single-file build for the claude.ai preview page
 - `npm run dev:cloud`: dev server connected to Supabase (port 5174), for `node scripts/e2e-sync.cjs` (accounts + sync end to end)
-- `node scripts/netlify-sim.cjs dist` + `node scripts/e2e-csp.cjs`: the production build under the live site's headers
+- `node scripts/netlify-sim.cjs dist` + `node scripts/e2e-csp.cjs`: the production build under the live site's headers (on the user's PC, set `NODE_PATH`, `CHROMIUM_PATH` and `SUPABASE_ACCESS_TOKEN` as its header says)
+- `powershell -ExecutionPolicy Bypass -File scripts\check-backup.ps1 <db-export-N.zip>`: opens a nightly export with the passphrase (the user types it, never you), shows its contents by kind, deletes the opened copy
 
 Run `npm test` and `npm run build` before every commit. Check UI changes in a real browser; Playwright and Chromium are preinstalled in cloud sessions (see mistake 015 for testing pitfalls).
 

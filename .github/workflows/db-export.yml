@@ -72,7 +72,7 @@ jobs:
           ls -l "$name"
 
       - name: Keep the file for 30 days
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7 # v7 still zips by default (archive: true); runs on Node 24
         with:
           name: db-export-${{ github.run_number }}
           path: infin8-db-*.tar.gz.gpg

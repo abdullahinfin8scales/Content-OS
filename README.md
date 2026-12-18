@@ -107,7 +107,15 @@ The nightly export (GitHub → Actions → "Nightly database export" → a run �
 - `records.sql`: every record (spaces, documents, tasks, goals, journal, notes).
 - `auth.sql`: the accounts the records belong to.
 
-To open it: unzip the artifact, then `gpg --decrypt infin8-db-YYYY-MM-DD.tar.gz.gpg > db.tar.gz` (it asks for the `EXPORT_PASSPHRASE`), then `tar -xzf db.tar.gz`.
+**Check a backup** (worth doing once a month): download the artifact (it comes as `db-export-N.zip`), then in a terminal in the project folder run:
+
+```
+powershell -ExecutionPolicy Bypass -File scripts\check-backup.ps1 "<path to db-export-N.zip>"
+```
+
+It asks for the `EXPORT_PASSPHRASE` (typed hidden) and shows what's inside: the accounts, the records by kind (spaces, documents, tasks…) and the newest change. Then it deletes the opened copy, because that copy holds your data and the accounts' password hashes. Add `-Keep` to keep the three `.sql` files for a restore. It uses the `gpg` that comes with Git for Windows.
+
+By hand: unzip the artifact, then `gpg --decrypt infin8-db-YYYY-MM-DD.tar.gz.gpg > db.tar.gz` (it asks for the passphrase), then `tar -xzf db.tar.gz`.
 
 - **Into a new Supabase project:** `psql "<new session pooler URL>" -f auth.sql`, then `-f schema.sql`, then `-f records.sql`.
 - **Into the same project, after a bad delete:** restore only what is missing; ask Claude Code to do it with you, since devices that are signed in will sync the change.
