@@ -21,7 +21,7 @@ export class ContentDB extends Dexie {
   declare docs: Table<Doc, ID>;
   declare contents: Table<DocContent, ID>;
   declare texts: Table<DocText, ID>;
-  /** Small app-level records (e.g. the automatic-backup folder handle). */
+  /** Small app-level records (e.g. the sync owner and cursor). */
   declare meta: Table<{ key: string; value: unknown }, string>;
   /** Social platforms the user added. */
   declare platforms: Table<CustomPlatform, ID>;
@@ -48,4 +48,17 @@ export class ContentDB extends Dexie {
     this.version(4).stores({ outbox: 'key' });
     this.version(5).stores({ nonnegs: 'id', tasks: 'id, date, goalId, nnId', goals: 'id', journal: 'id', notes: 'id, updatedAt' });
   }
+}
+
+/**
+ * Erases every space, folder, document, platform and personal record ("Erase
+ * everything" in Settings). The deletes go through the outbox like any other
+ * write, so when signed in they reach the account too.
+ */
+export async function clearAllData(db: ContentDB): Promise<void> {
+  const names = ['spaces', 'folders', 'docs', 'contents', 'texts', 'platforms', 'nonnegs', 'tasks', 'goals', 'journal', 'notes'] as const;
+  const tables = names.map((n) => db.table(n));
+  await db.transaction('rw', tables, async () => {
+    await Promise.all(tables.map((t) => t.clear()));
+  });
 }

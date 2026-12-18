@@ -1,12 +1,9 @@
 import type { ContentDB } from './db';
 import { countChars, countWords, emptyDoc, makeExcerpt, toPlainText } from './content';
-import { todayISO } from './dates';
 import { uid } from './ids';
 import { getTemplate } from './templates';
 import { canNestFolder, descendantFolderIds } from './tree';
-import { CUSTOM_PLATFORM_PREFIX } from './platforms';
 import type {
-  CustomPlatform,
   Doc,
   DocFont,
   DocKind,
@@ -15,7 +12,6 @@ import type {
   ID,
   ItemKind,
   Platform,
-  PlatformIconData,
   RichNode,
   Space,
   SpaceColor,
@@ -43,10 +39,6 @@ const byOrder = (a: Space, b: Space) => a.order - b.order;
 /** Thread order: by position, then creation time for posts without one. */
 export function byThreadOrder(a: Doc, b: Doc): number {
   return (a.position ?? Number.MAX_SAFE_INTEGER) - (b.position ?? Number.MAX_SAFE_INTEGER) || a.createdAt - b.createdAt;
-}
-
-function cleanLimit(limit: number | null | undefined): number | null {
-  return typeof limit === 'number' && Number.isFinite(limit) && limit > 0 ? Math.round(limit) : null;
 }
 
 function derived(json: RichNode) {
@@ -225,7 +217,7 @@ export class Repo {
       kind: template.kind,
       status: template.status,
       platforms: [...template.platforms],
-      publishDate: template.datedToday ? todayISO() : null,
+      publishDate: null,
       ...overrides,
     });
   }
@@ -388,41 +380,6 @@ export class Repo {
       if (thread?.kind !== 'thread') return;
       await this.db.docs.update(docId, { spaceId: thread.spaceId, folderId: thread.parentId, position: undefined, updatedAt: Date.now() });
       await this.writeOrder(await this.threadPosts(thread.id));
-    });
-  }
-
-  /* ----------------------------- Platforms ---------------------------- */
-
-  async createPlatform(input: { name: string; url: string; domain: string; icon: PlatformIconData; limit: number | null }): Promise<CustomPlatform> {
-    const t = Date.now();
-    const platform: CustomPlatform = {
-      id: CUSTOM_PLATFORM_PREFIX + uid(),
-      name: input.name.trim() || input.domain || 'Platform',
-      url: input.url.trim(),
-      domain: input.domain.trim(),
-      icon: input.icon,
-      limit: cleanLimit(input.limit),
-      createdAt: t,
-      updatedAt: t,
-    };
-    await this.db.platforms.add(platform);
-    return platform;
-  }
-
-  async updatePlatform(id: ID, patch: Partial<Pick<CustomPlatform, 'name' | 'limit'>>): Promise<void> {
-    const clean: Partial<CustomPlatform> = { updatedAt: Date.now() };
-    if (patch.name !== undefined) clean.name = patch.name.trim() || 'Platform';
-    if (patch.limit !== undefined) clean.limit = cleanLimit(patch.limit);
-    await this.db.platforms.update(id, clean);
-  }
-
-  /** Deletes a custom platform and takes it off every document. Returns how many documents changed. */
-  async deletePlatform(id: ID): Promise<number> {
-    return this.db.transaction('rw', this.db.platforms, this.db.docs, async () => {
-      await this.db.platforms.delete(id);
-      const docs = (await this.db.docs.toArray()).filter((d) => d.platforms.includes(id));
-      await Promise.all(docs.map((d) => this.db.docs.update(d.id, { platforms: d.platforms.filter((p) => p !== id) })));
-      return docs.length;
     });
   }
 

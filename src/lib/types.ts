@@ -3,16 +3,18 @@ export type ID = string;
 export const STATUSES = ['idea', 'drafting', 'ready', 'scheduled', 'posted'] as const;
 export type Status = (typeof STATUSES)[number];
 
-/** Platforms that ship with the app. */
-export const PLATFORMS = ['instagram', 'tiktok', 'youtube', 'linkedin', 'x', 'threads', 'facebook'] as const;
-export type BuiltinPlatform = (typeof PLATFORMS)[number];
-/** A built-in platform (`instagram`) or a platform the user added (`custom-…`). */
+/** The platforms the app offers: the ones the user posts on. */
+export const PLATFORMS = ['instagram', 'x', 'linkedin', 'skool'] as const;
+/** Built-in platforms no longer offered (removed feature 012). Posts that already carry one still show it. */
+export const RETIRED_PLATFORMS = ['tiktok', 'youtube', 'threads', 'facebook'] as const;
+export type BuiltinPlatform = (typeof PLATFORMS)[number] | (typeof RETIRED_PLATFORMS)[number];
+/** A built-in platform (`instagram`) or a platform added from a link in older versions (`custom-…`). */
 export type Platform = string;
 
 /** A platform logo: a brand glyph (24×24 SVG path) or a letter badge. */
 export type PlatformIconData = { kind: 'path'; path: string; slug?: string; evenOdd?: boolean } | { kind: 'monogram'; text: string };
 
-/** A social platform the user added from a link. */
+/** A social platform the user added from a link (older versions; no longer offered, still shown on its posts). */
 export interface CustomPlatform {
   id: ID;
   name: string;

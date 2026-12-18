@@ -8,7 +8,7 @@ import type { ContentDB, OutboxEntry } from '../lib/db';
  * `outbox` table, inside the same transaction, so a change can never be saved
  * without also being queued for upload. It works below the data layer, so it
  * catches every write, including ones that don't touch `updatedAt`
- * (thread order, trash marks, bulk deletes, restoring a backup).
+ * (thread order, trash marks, bulk deletes, erasing everything).
  */
 
 /** Tables that sync, and the kind of record each holds. `texts` (derived) and `meta` (device-only) never sync. */

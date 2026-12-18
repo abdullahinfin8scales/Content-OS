@@ -6,7 +6,7 @@ describe('router', () => {
     expect(parseHash(paths.home())).toEqual({ name: 'home' });
     expect(parseHash('')).toEqual({ name: 'home' });
     expect(parseHash('#today')).toEqual({ name: 'home' });
-    for (const view of ['library', 'pipeline', 'calendar', 'trash', 'content', 'goals', 'nonnegotiables', 'journal', 'notes'] as const) {
+    for (const view of ['pipeline', 'calendar', 'trash', 'content', 'goals', 'nonnegotiables', 'journal', 'notes'] as const) {
       expect(parseHash(paths[view]())).toEqual({ name: view });
     }
     expect(parseHash(paths.doc('abc123'))).toEqual({ name: 'doc', id: 'abc123' });
@@ -18,6 +18,7 @@ describe('router', () => {
   });
 
   it('still understands older #/path links', () => {
+    expect(parseHash('#library')).toEqual({ name: 'content' }); // the Library page was removed; old links open the overview
     expect(parseHash('#/doc/abc123')).toEqual({ name: 'doc', id: 'abc123' });
     expect(parseHash('#/pipeline')).toEqual({ name: 'pipeline' });
     expect(parseHash('#/')).toEqual({ name: 'home' });

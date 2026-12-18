@@ -6,7 +6,6 @@ import {
   Folder as FolderIcon,
   FolderOpen,
   House,
-  Library,
   Lock,
   Moon,
   PanelLeftClose,
@@ -39,7 +38,6 @@ import { db, repo } from '../../state/repo';
 import { resolveTheme, useSettings } from '../../state/settings';
 import { isExpanded, useUI } from '../../state/ui';
 import { useWorkspace, type Workspace } from '../../state/workspace';
-import { BackupStatus } from '../BackupStatus';
 import { SyncStatus } from '../SyncStatus';
 import { docMenu, folderMenu, newItemsMenu, spaceMenu } from '../itemMenus';
 import { SpaceGlyph, StatusDot } from '../ui/Badges';
@@ -81,7 +79,6 @@ export function Sidebar() {
   const counts = useMemo(() => {
     const content = ws.docs.filter((d) => d.kind === 'content');
     return {
-      library: ws.docs.length,
       pipeline: content.filter((d) => d.status !== 'posted').length,
       trash:
         ws.trash.docs.filter((d) => d.trashRootId === d.id).length +
@@ -206,7 +203,6 @@ export function Sidebar() {
           <>
             <nav className="space-y-px px-3 pb-2" aria-label="Content OS">
               <NavItem href={paths.content()} icon={House} label="Overview" active={route.name === 'content'} />
-              <NavItem href={paths.library()} icon={Library} label="Library" active={route.name === 'library'} count={counts.library} />
               <NavItem href={paths.pipeline()} icon={SquareKanban} label="Pipeline" active={route.name === 'pipeline'} count={counts.pipeline} />
               <NavItem href={paths.calendar()} icon={CalendarDays} label="Calendar" active={route.name === 'calendar'} />
             </nav>
@@ -263,10 +259,7 @@ export function Sidebar() {
               Preview · for trying it out
             </button>
           ) : (
-            <>
-              {SYNC_ENABLED && <SyncStatus />}
-              <BackupStatus />
-            </>
+            SYNC_ENABLED && <SyncStatus />
           )}
         </div>
       </aside>

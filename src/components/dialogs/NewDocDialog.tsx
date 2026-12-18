@@ -20,7 +20,7 @@ export function NewDocDialog() {
 
   useEffect(() => {
     if (!request) return;
-    setSelected(request.status === 'idea' ? TEMPLATES.findIndex((t) => t.id === 'idea') : request.status === 'posted' ? TEMPLATES.findIndex((t) => t.id === 'log-post') : 0);
+    setSelected(request.status === 'idea' ? TEMPLATES.findIndex((t) => t.id === 'idea') : 0);
     const fallback = defaultLocation(ws);
     const loc = request.spaceId ? { spaceId: request.spaceId, folderId: request.folderId ?? null } : fallback;
     setLocationKey(loc ? optionKey(loc.spaceId, loc.folderId) : '');

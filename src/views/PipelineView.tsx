@@ -39,7 +39,7 @@ export function PipelineView() {
       (d) =>
         d.kind === 'content' &&
         (!spaceId || d.spaceId === spaceId) &&
-        (!platform || d.platforms.includes(platform)) &&
+        (!platform || d.platforms.some((p) => ws.platforms.canonical(p) === platform)) &&
         (!q || d.title.toLowerCase().includes(q) || d.excerpt.toLowerCase().includes(q)),
     );
     const map = new Map<Status, Doc[]>(STATUSES.map((s) => [s, []]));
@@ -124,8 +124,9 @@ function Picker({ label, icon, onClick }: { label: string; icon?: ReactNode; onC
 
 function Column({ status, docs, ws, spaceId }: { status: Status; docs: Doc[]; ws: Workspace; spaceId: ID | null }) {
   const [over, setOver] = useState(false);
+  const [showAll, setShowAll] = useState(false);
   const meta = STATUS_META[status];
-  const shown = status === 'posted' ? docs.slice(0, POSTED_SHOWN) : docs;
+  const shown = status === 'posted' && !showAll ? docs.slice(0, POSTED_SHOWN) : docs;
 
   const accepts = () => {
     const item = draggedItem();
@@ -188,9 +189,9 @@ function Column({ status, docs, ws, spaceId }: { status: Status; docs: Doc[]; ws
           </div>
         )}
         {docs.length > shown.length && (
-          <a href={paths.library()} className="block py-2 text-center text-[12px] text-fg-3 hover:text-fg">
-            {docs.length - shown.length} more in Library →
-          </a>
+          <button type="button" onClick={() => setShowAll(true)} className="block w-full py-2 text-center text-[12px] text-fg-3 hover:text-fg">
+            Show {docs.length - shown.length} more
+          </button>
         )}
       </div>
     </section>

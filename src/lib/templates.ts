@@ -19,16 +19,7 @@ const tasks = (...children: RichNode[]): RichNode => ({
 const hr = (): RichNode => ({ type: 'horizontalRule' });
 const doc = (...content: RichNode[]): RichNode => ({ type: 'doc', content });
 
-export type TemplateIcon =
-  | 'file'
-  | 'clapperboard'
-  | 'video'
-  | 'layers'
-  | 'briefcase'
-  | 'thread'
-  | 'lightbulb'
-  | 'archive'
-  | 'note';
+export type TemplateIcon = 'file' | 'clapperboard' | 'layers' | 'briefcase' | 'thread' | 'lightbulb' | 'note';
 
 export interface Template {
   id: string;
@@ -40,8 +31,6 @@ export interface Template {
   platforms: Platform[];
   /** Title prefilled for the new doc ('' leaves it empty). */
   title: string;
-  /** When true the doc is dated today (useful for logging past posts). */
-  datedToday?: boolean;
   build: () => RichNode;
 }
 
@@ -60,11 +49,11 @@ export const TEMPLATES: Template[] = [
   {
     id: 'short-video',
     name: 'Short-form script',
-    description: 'Reels, TikTok, Shorts — hook, value, payoff, CTA and a shot list.',
+    description: 'Instagram Reels — hook, value, payoff, CTA and a shot list.',
     icon: 'clapperboard',
     kind: 'content',
     status: 'drafting',
-    platforms: ['instagram', 'tiktok', 'youtube'],
+    platforms: ['instagram'],
     title: '',
     build: () =>
       doc(
@@ -83,40 +72,6 @@ export const TEMPLATES: Template[] = [
         tasks(hint('A-roll: talking head'), hint('B-roll'), hint('On-screen text')),
         h(3, 'Caption'),
         hint('Caption and hashtags'),
-      ),
-  },
-  {
-    id: 'long-video',
-    name: 'Long-form video',
-    description: 'YouTube outline — titles, thumbnail, hook, chapters, description.',
-    icon: 'video',
-    kind: 'content',
-    status: 'drafting',
-    platforms: ['youtube'],
-    title: '',
-    build: () =>
-      doc(
-        h(2, 'Title options'),
-        bullets(hint('Title option A'), hint('Title option B'), hint('Title option C')),
-        h(2, 'Thumbnail concept'),
-        hint('The visual, the text overlay (four words max), the emotion.'),
-        h(2, 'Hook · first 30 seconds'),
-        hint('Open with the payoff or the tension. Promise what they get by the end.'),
-        h(2, 'Intro'),
-        hint('Who you are, what this video covers, why it matters now.'),
-        h(2, 'Chapter 1'),
-        p(),
-        h(2, 'Chapter 2'),
-        p(),
-        h(2, 'Chapter 3'),
-        p(),
-        h(2, 'Outro & CTA'),
-        hint('Recap, then point to the next video.'),
-        hr(),
-        h(3, 'Description'),
-        hint('First two lines show above the fold — make them count.'),
-        h(3, 'Tags'),
-        hint('Comma-separated keywords'),
       ),
   },
   {
@@ -150,13 +105,14 @@ export const TEMPLATES: Template[] = [
       ),
   },
   {
+    // The id stays 'linkedin' (it was the LinkedIn post template); it now serves every text post.
     id: 'linkedin',
-    name: 'LinkedIn post',
-    description: 'Hook, short lines, a takeaway and a question.',
+    name: 'Text post',
+    description: 'For LinkedIn, X or Skool: a hook, short lines, a takeaway and a question.',
     icon: 'briefcase',
     kind: 'content',
     status: 'drafting',
-    platforms: ['linkedin'],
+    platforms: [],
     title: '',
     build: () =>
       doc(
@@ -172,11 +128,11 @@ export const TEMPLATES: Template[] = [
   {
     id: 'thread',
     name: 'Thread',
-    description: 'A numbered thread for X or Threads.',
+    description: 'A numbered thread for X.',
     icon: 'thread',
     kind: 'content',
     status: 'drafting',
-    platforms: ['x', 'threads'],
+    platforms: ['x'],
     title: '',
     build: () =>
       doc(
@@ -210,24 +166,6 @@ export const TEMPLATES: Template[] = [
         hint('Reel, carousel, thread, long-form…'),
         h(2, 'References'),
         bullets(hint('Links, screenshots, inspiration')),
-      ),
-  },
-  {
-    id: 'log-post',
-    name: 'Log a published post',
-    description: 'Archive something already live — final copy, link and numbers.',
-    icon: 'archive',
-    kind: 'content',
-    status: 'posted',
-    platforms: [],
-    title: '',
-    datedToday: true,
-    build: () =>
-      doc(
-        h(2, 'Final copy'),
-        hint('Paste exactly what went live — the caption, script or post.'),
-        h(2, 'Notes'),
-        hint('What worked? What would you change next time?'),
       ),
   },
   {

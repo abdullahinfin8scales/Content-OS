@@ -1,5 +1,5 @@
 import { SPACE_COLOR_VAR, STATUS_META } from '../../lib/meta';
-import { platformInfo } from '../../lib/platforms';
+import { canonicalPlatforms, platformInfo } from '../../lib/platforms';
 import type { Platform, PlatformIconData, Space, Status } from '../../lib/types';
 import { useWorkspace } from '../../state/workspace';
 import { spaceIcon } from '../icons';
@@ -71,11 +71,12 @@ export function PlatformIcon({ platform, size = 14, className }: { platform: Pla
 
 export function PlatformStack({ platforms, size = 13, max = 4, className }: { platforms: Platform[]; size?: number; max?: number; className?: string }) {
   const registry = useWorkspace().platforms;
-  if (!platforms.length) return null;
-  const shown = platforms.slice(0, max);
-  const extra = platforms.length - shown.length;
+  const ids = canonicalPlatforms(registry, platforms);
+  if (!ids.length) return null;
+  const shown = ids.slice(0, max);
+  const extra = ids.length - shown.length;
   return (
-    <span className={cx('inline-flex items-center gap-1.5 text-fg-3', className)} data-tip={platforms.map((p) => platformInfo(registry, p).name).join(', ')}>
+    <span className={cx('inline-flex items-center gap-1.5 text-fg-3', className)} data-tip={ids.map((p) => platformInfo(registry, p).name).join(', ')}>
       {shown.map((p) => (
         <PlatformIcon key={p} platform={p} size={size} />
       ))}

@@ -12,6 +12,10 @@ Features taken out of the app, and why. Every agent session loads this list auto
 | [006](006-dashboard-on-empty-workspace.md) | 2026-11-10 | Full dashboard on an empty workspace | Rows of zeros on the first screen | First-space form and "How it fits together" until the first document exists |
 | [007](007-michroma-labels-and-content-home.md) | 2026-11-20 | Michroma labels, Inter, near-black/off-white surfaces, Content OS as the start page | The user asked for soft fonts and pure black/white, and merged Task OS in | Geist, pure #000/#fff tokens, Today at `#`, Content OS Overview at `#content` |
 | [008](008-hour-by-hour-task-list.md) | 2026-12-07 | Today's hour-by-hour task list (tasks as rows inside hour bands, "+ Add at 9 AM") | The user wanted Google-Calendar-style blocks from an exact start to an exact end | Time grid with blocks, drag to move or stretch, From / To editing, click an empty spot to add |
+| [009](009-overview-dashboard-clutter.md) | 2026-12-16 | Content OS overview dashboard: quick-create cards, stat tiles, pinned, continue writing, up next, first-space form | The user found it cluttered and confusing | Greeting banner + posting activity; a new metrics overview is planned |
+| [010](010-backups.md) | 2026-12-16 | Folder backups, JSON export/restore, backup status and reminder, "Protect from cleanup" | "We're going to be connecting Supabase for all the db work" | Supabase as the data home + nightly encrypted database export (GitHub Action) |
+| [011](011-library-page.md) | 2026-12-16 | The Library page (`#library`) | Cleanup before team, metrics and calendar | Spaces tree, space/folder pages, Ctrl K; `#library` opens `#content` |
+| [012](012-extra-platforms-and-templates.md) | 2026-12-16 | TikTok, YouTube, Threads, Facebook; add-a-platform-from-a-link; Long-form video and Log-a-published-post templates | The user posts on Instagram, X, LinkedIn and Skool only | Four platforms (Skool new); old posts keep their platforms; 7 templates |
 
 ## Adding an entry
 

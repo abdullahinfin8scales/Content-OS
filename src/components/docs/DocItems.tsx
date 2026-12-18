@@ -101,7 +101,7 @@ export function DocCard({ doc, ws, showLocation = true, className }: { doc: Doc;
   );
 }
 
-/** Row used by the list layout of Library / Space / Folder views. */
+/** Row used by the list layout of Space / Folder views. */
 export function DocRow({ doc, ws, showLocation }: { doc: Doc; ws: Workspace; showLocation: boolean }) {
   return (
     <a

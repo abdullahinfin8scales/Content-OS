@@ -107,10 +107,9 @@ describe('docs', () => {
 
   it('creates from a template and duplicates as a fresh draft', async () => {
     const s = await repo.createSpace({ name: 'S' });
-    const logged = await repo.createFromTemplate('log-post', { spaceId: s.id });
-    expect(logged.status).toBe('posted');
-    expect(logged.publishDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
-    await repo.updateDoc(logged.id, { title: 'Live', postUrl: 'https://a.b', metrics: { views: 10 }, tags: [' x ', 'x', ''] });
+    const logged = await repo.createFromTemplate('short-video', { spaceId: s.id });
+    expect(logged).toMatchObject({ status: 'drafting', platforms: ['instagram'], publishDate: null });
+    await repo.updateDoc(logged.id, { title: 'Live', status: 'posted', publishDate: '2026-12-01', postUrl: 'https://a.b', metrics: { views: 10 }, tags: [' x ', 'x', ''] });
     expect((await db.docs.get(logged.id))!.tags).toEqual(['x']);
     const copy = await repo.duplicateDoc(logged.id);
     expect(copy.title).toBe('Live (copy)');
@@ -276,21 +275,5 @@ describe('threads', () => {
     expect((await db.docs.get(a.id))!.deletedAt).not.toBeNull();
     await repo.restore('folder', b.folderId!);
     expect((await repo.threadPosts(b.folderId!)).map((d) => d.id)).toEqual([a.id, b.id]);
-  });
-});
-
-describe('custom platforms', () => {
-  it('adds, updates and removes a platform, taking it off posts', async () => {
-    const s = await repo.createSpace({ name: 'S' });
-    const p = await repo.createPlatform({ name: ' Bluesky ', url: 'https://bsky.app/', domain: 'bsky.app', icon: { kind: 'monogram', text: 'B' }, limit: 300.4 });
-    expect(p.id.startsWith('custom-')).toBe(true);
-    expect(p.name).toBe('Bluesky');
-    expect(p.limit).toBe(300);
-    await repo.updatePlatform(p.id, { limit: -5 });
-    expect((await db.platforms.get(p.id))!.limit).toBeNull();
-    const d = await repo.createDoc({ spaceId: s.id, platforms: ['x', p.id] });
-    expect(await repo.deletePlatform(p.id)).toBe(1);
-    expect((await db.docs.get(d.id))!.platforms).toEqual(['x']);
-    expect(await db.platforms.count()).toBe(0);
   });
 });

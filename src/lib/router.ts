@@ -17,7 +17,6 @@ export type Route =
   | { name: 'doc'; id: ID }
   | { name: 'space'; id: ID }
   | { name: 'folder'; id: ID }
-  | { name: 'library' }
   | { name: 'pipeline' }
   | { name: 'calendar' }
   // Shared
@@ -26,11 +25,11 @@ export type Route =
 
 export type Section = 'personal' | 'content';
 
-const VIEWS = new Set(['library', 'pipeline', 'calendar', 'trash', 'content', 'goals', 'nonnegotiables', 'journal', 'notes']);
-type ViewName = 'library' | 'pipeline' | 'calendar' | 'trash' | 'content' | 'goals' | 'nonnegotiables' | 'journal' | 'notes';
+const VIEWS = new Set(['pipeline', 'calendar', 'trash', 'content', 'goals', 'nonnegotiables', 'journal', 'notes']);
+type ViewName = 'pipeline' | 'calendar' | 'trash' | 'content' | 'goals' | 'nonnegotiables' | 'journal' | 'notes';
 
 /**
- * Hashes are plain names — `#library`, `#doc-<id>` — so links survive hosts
+ * Hashes are plain names — `#pipeline`, `#doc-<id>` — so links survive hosts
  * that only pass simple fragments. Older `#/doc/<id>` links still resolve.
  */
 export function parseHash(hash: string): Route {
@@ -45,6 +44,8 @@ export function parseHash(hash: string): Route {
     raw = rest.length ? `${head}-${rest.join('/')}` : head;
   }
   if (!raw || raw === 'today') return { name: 'home' };
+  // The Library page was removed (removed feature 011); its old links open the Content OS overview.
+  if (raw === 'library') return { name: 'content' };
   if (VIEWS.has(raw)) return { name: raw as ViewName };
   const day = raw.match(/^day-(.+)$/);
   if (day) return isISODate(day[1]) ? { name: 'day', date: day[1] } : { name: 'notfound' };
@@ -69,7 +70,6 @@ export function sectionOf(route: Route): Section | null {
     case 'doc':
     case 'space':
     case 'folder':
-    case 'library':
     case 'pipeline':
     case 'calendar':
       return 'content';
@@ -93,7 +93,6 @@ export const paths = {
   doc: (id: ID) => `#doc-${encodeURIComponent(id)}`,
   space: (id: ID) => `#space-${encodeURIComponent(id)}`,
   folder: (id: ID) => `#folder-${encodeURIComponent(id)}`,
-  library: () => '#library',
   pipeline: () => '#pipeline',
   calendar: () => '#calendar',
   trash: () => '#trash',

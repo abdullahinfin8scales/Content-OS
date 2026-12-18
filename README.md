@@ -21,15 +21,15 @@ Pure black / pure white, set in Geist. Switch sections at the top of the sidebar
 
 A private writing and archive space for social media content, styled in the infin8scale identity. Write scripts and posts in a Google-Docs-style editor, organise them into **spaces → folders → documents**, track each piece from idea to posted, and keep an archive of everything you publish with its link and numbers.
 
-You sign in with one private account. Your posts are kept **in your browser** (fast, works offline) and **synced to your account** in the cloud (Supabase), so clearing the browser or switching laptops never loses them. Automatic backups to a folder you choose keep one more copy.
+You sign in with one private account. Your posts are kept **in your browser** (fast, works offline) and **synced to your account** in the cloud (Supabase), so clearing the browser or switching laptops never loses them. A nightly encrypted export of the database keeps one more copy (see [Restoring the database](#restoring-the-database)).
 
 ## Features
 
 **Writing**
 - Rich-text editor (TipTap/ProseMirror): headings, bold/italic/underline/strike, highlight, links, alignment, bulleted/numbered/check lists, quotes, code, dividers, images (paste, drop or upload).
 - Autosave, word and character count, and **spoken time** for scripts (pace is configurable).
-- Selection-aware length checks against platform limits (X, Threads, LinkedIn, Instagram, TikTok, YouTube, Facebook).
-- **Templates** with ghost hints that vanish as you type: short-form script, long-form video, carousel, LinkedIn post, thread, idea, "log a published post" and note.
+- Selection-aware length checks against platform limits (Instagram, X, LinkedIn). The platforms are Instagram, X, LinkedIn and Skool.
+- **Templates** with ghost hints that vanish as you type: short-form script, carousel, text post (LinkedIn, X or Skool), thread, idea and note.
 - **Copy as plain text** (and native ⌘C) produces one line per paragraph, so text pastes into social apps exactly as written.
 - Export to Markdown with YAML front matter (Obsidian-friendly), plain text or print/PDF.
 - **Teleprompter**: full-screen auto-scroll with countdown, speed, size, mirror and keyboard control.
@@ -44,7 +44,7 @@ You sign in with one private account. Your posts are kept **in your browser** (f
 - Status pipeline (Idea → Drafting → Ready → Scheduled → Posted) as a drag-and-drop board.
 - Calendar: drag ready posts onto a day to schedule them, or drag between days to reschedule.
 - Each post records its platforms, publish date and time, live link, tags, and views, likes, comments, shares and saves, with an engagement rate.
-- Home dashboard: quick-start templates, pipeline counts, up-next queue, overdue warnings, posting heatmap and weekly streak.
+- Overview: a greeting and your posting activity over the last six months, with your weekly streak.
 - Notes (strategy, brand voice, research) stay out of the pipeline.
 
 **Look**
@@ -53,10 +53,7 @@ You sign in with one private account. Your posts are kept **in your browser** (f
 
 **Keeping posts safe**
 - **Account and cloud sync**: email + password sign-in. Every change uploads within seconds; other devices download it. Works offline and catches up when the connection is back. Only your account can read your rows (row-level security). The sidebar shows the sync state.
-- **Automatic backup** to a folder you pick (Chrome, Edge, Brave or Arc on a computer): a full copy shortly after each change, plus one dated snapshot per day — the last 30 are kept. Pick a folder inside Google Drive, Dropbox or iCloud Drive and you also have a copy off the laptop.
-- The sidebar always shows when the last backup happened; Home reminds you if there has been none for a week.
-- A backup is never replaced by an empty one, so “Delete all data” can't wipe your safety copy.
-- Manual **Export / Restore** of a single JSON file works in every browser.
+- **Nightly database export**: a GitHub Action copies the whole database every night into an encrypted file, kept for 30 days (`.github/workflows/db-export.yml`). Supabase's free plan keeps no backups of its own.
 
 ## Run it
 
@@ -73,7 +70,7 @@ npm run dev
 Then open http://localhost:5173.
 
 ```bash
-npm test               # unit tests (data layer, text conversion, backups)
+npm test               # unit tests (data layer, sync, text conversion, router)
 npm run build          # type-check + production build into dist/
 npm run preview        # serve the production build on http://localhost:4173
 npm run build:preview  # single-file build for a claude.ai preview page
@@ -81,16 +78,14 @@ npm run build:preview  # single-file build for a claude.ai preview page
 
 ## Your data
 
-- Stored in this browser's IndexedDB. It never leaves the laptop, and it is **not synced** between browsers or devices.
-- **Data belongs to the exact address you open.** `http://localhost:5173`, `http://localhost:4173` and a hosted URL are three separate, empty workspaces. Always use the same one (the scripts refuse to start on another port for this reason). To move, export a backup and restore it at the new address.
-- Clearing site data, or using a private window, deletes it — which is what automatic backup is for. Turn it on in **Settings → Backups & data**.
-- On first run the app asks the browser to protect its storage from automatic eviction. Firefox prompts for this, so there it is a button in Settings.
+- Your account (Supabase) holds everything. Each browser keeps a working copy in IndexedDB, so the app is fast and works offline; clearing it only means downloading again at the next sign-in.
+- `npm run dev` stays local-only (no account): what you do there lives in that browser only, at that exact address. Use `npm run dev:cloud` to work against the real account setup.
+- The nightly export is the safety copy. Restoring it is described below.
 
 ## Using it every day
 
 1. Open https://infin8-content-os.netlify.app in Chrome or Edge and use **Install app** in the address bar, so it opens in its own window like a desktop app.
-2. In **Settings → Backups & data**, choose a backup folder inside Google Drive, Dropbox or iCloud Drive.
-3. Keep using that same address. A fresh install starts empty: create your first space from Home.
+2. Sign in. A new account starts empty: create your first space from the sidebar.
 
 Running it locally with `npm run build` then `npm run preview` also works, but that is a different address with its own, separate data.
 
@@ -98,11 +93,26 @@ Running it locally with `npm run build` then `npm run preview` also works, but t
 
 Hosted on Netlify as `infin8-content-os` (production URL above). `netlify.toml` holds the build settings, so connecting this repository in Netlify gives automatic deploys on every push; until then, deploys upload the built `dist/` folder. `public/_headers` adds security headers (content security policy, no framing, no search indexing) and long-term caching for hashed assets.
 
-**Don't rename the site or move it to another domain without moving your data first:** the browser stores everything per address, so a new address starts empty. Export a backup on the old address and restore it on the new one.
+**Don't rename the site or move it to another domain without a plan:** sign-in emails and redirects point at this address (Supabase's site URL and redirect list), and each browser's working copy is stored per address.
 
-The build is a static site with hash routing (`#library`, `#doc-<id>`), so any static host works with no rewrites. Every visitor gets their own empty, private workspace in their own browser — nobody else can see your posts.
+The build is a static site with hash routing (`#pipeline`, `#doc-<id>`), so any static host works with no rewrites. Every account gets its own private workspace — nobody else can see your posts.
 
-`npm run build:preview` packs the app into one self-contained HTML file for a claude.ai preview page. Inside that sandbox, downloads, printing and folder backups are unavailable, so the preview swaps Export for “Copy backup” and labels itself as a preview.
+`npm run build:preview` packs the app into one self-contained HTML file for a claude.ai preview page. It has no account, keeps nothing beyond that page's browser storage, and labels itself as a preview.
+
+## Restoring the database
+
+The nightly export (GitHub → Actions → "Nightly database export" → a run → Artifacts) is one encrypted file, `infin8-db-YYYY-MM-DD.tar.gz.gpg`, holding three SQL files:
+
+- `schema.sql`: the app's tables, functions and access rules.
+- `records.sql`: every record (spaces, documents, tasks, goals, journal, notes).
+- `auth.sql`: the accounts the records belong to.
+
+To open it: unzip the artifact, then `gpg --decrypt infin8-db-YYYY-MM-DD.tar.gz.gpg > db.tar.gz` (it asks for the `EXPORT_PASSPHRASE`), then `tar -xzf db.tar.gz`.
+
+- **Into a new Supabase project:** `psql "<new session pooler URL>" -f auth.sql`, then `-f schema.sql`, then `-f records.sql`.
+- **Into the same project, after a bad delete:** restore only what is missing; ask Claude Code to do it with you, since devices that are signed in will sync the change.
+
+The export needs two repository secrets, `SUPABASE_DB_URL` (Supabase → Connect → **Session pooler** string; the direct one can't be reached from GitHub) and `EXPORT_PASSPHRASE`. Scheduled runs only happen on the repository's default branch.
 
 ## Shortcuts
 
@@ -121,11 +131,11 @@ The build is a static site with hash routing (`#library`, `#doc-<id>`), so any s
 src/
   brand/        logo components + traced vector paths, original PNG assets
   lib/          data model, IndexedDB schema, repository (all writes), text/markdown
-                conversion, templates, backups, dates, router
+                conversion, templates, dates, router
   state/        live workspace query, UI and settings stores, high-level actions
   components/   sidebar tree, dialogs, command palette, shared UI
   editor/       document page, toolbar, details panel, teleprompter
-  views/        home, library/space/folder, pipeline, calendar, trash
+  views/        overview, space/folder, pipeline, calendar, trash, personal/
 tests/          Vitest suites for the data layer
 docs/mistakes/          mistakes made while building, each turned into a rule
 docs/removed-features/  features taken out, and why
@@ -136,7 +146,6 @@ Every write goes through `src/lib/repo.ts`, which owns the rules: cascading tras
 
 ## Known limits / next steps
 
-- Single device by design: syncing would need a backend (e.g. Supabase or a small API) behind the same repository interface.
-- No automatic import from Instagram, TikTok, YouTube or the others. Their APIs are restricted, so posts are logged manually or pasted in.
+- Post numbers are typed in for now. Live Instagram metrics (a Metrics center fed by the official API) are planned next, after team accounts.
 - No version history yet.
 - Folders sort alphabetically, so prefix names (`01 Ideas`) to force an order.

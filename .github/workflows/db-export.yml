@@ -1,0 +1,80 @@
+# Nightly copy of the Supabase database.
+#
+# Supabase's free plan keeps no backups of its own, so every night this copies
+# the app's data (the `records` table and its functions) and the accounts that
+# own it into one encrypted file, kept for 30 days as a workflow artifact.
+# Restore steps: README → "Restoring the database".
+#
+# Needs two repository secrets (Settings → Secrets and variables → Actions):
+#   SUPABASE_DB_URL    the "Session pooler" connection string from Supabase
+#                      (Connect → Session pooler). The direct one is IPv6-only
+#                      and GitHub's runners can't reach it.
+#   EXPORT_PASSPHRASE  any long passphrase; it is needed to open the file.
+#
+# Scheduled runs only happen on the repository's default branch.
+
+name: Nightly database export
+
+on:
+  schedule:
+    - cron: '17 2 * * *' # 02:17 UTC every night
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: db-export
+  cancel-in-progress: false
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check the secrets are set
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          EXPORT_PASSPHRASE: ${{ secrets.EXPORT_PASSPHRASE }}
+        run: |
+          if [ -z "$SUPABASE_DB_URL" ] || [ -z "$EXPORT_PASSPHRASE" ]; then
+            echo "::error::Add the SUPABASE_DB_URL and EXPORT_PASSPHRASE secrets (Settings → Secrets and variables → Actions)."
+            exit 1
+          fi
+
+      - name: Install the Postgres 17 client
+        run: |
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list >/dev/null
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-client-17
+
+      - name: Dump and encrypt
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          EXPORT_PASSPHRASE: ${{ secrets.EXPORT_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          umask 077
+          PG=/usr/lib/postgresql/17/bin
+          mkdir export
+          # The app's tables, functions and access rules (no data), to rebuild a new project.
+          "$PG/pg_dump" "$SUPABASE_DB_URL" --schema=public --schema-only --no-owner --no-privileges --file=export/schema.sql
+          # The app's data: every record, as rows.
+          "$PG/pg_dump" "$SUPABASE_DB_URL" --schema=public --data-only --no-owner --file=export/records.sql
+          # The accounts the records belong to (Supabase makes the auth tables itself; only their rows are needed).
+          "$PG/pg_dump" "$SUPABASE_DB_URL" --data-only --table=auth.users --table=auth.identities --no-owner --file=export/auth.sql
+          tar -czf export.tar.gz -C export .
+          name="infin8-db-$(date -u +%Y-%m-%d).tar.gz.gpg"
+          gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 --symmetric --cipher-algo AES256 --output "$name" export.tar.gz <<<"$EXPORT_PASSPHRASE"
+          rm -rf export export.tar.gz
+          ls -l "$name"
+
+      - name: Keep the file for 30 days
+        uses: actions/upload-artifact@v4
+        with:
+          name: db-export-${{ github.run_number }}
+          path: infin8-db-*.tar.gz.gpg
+          retention-days: 30
+          if-no-files-found: error

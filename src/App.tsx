@@ -1,8 +1,6 @@
-import { useLiveQuery } from 'dexie-react-hooks';
-import { Component, lazy, Suspense, useEffect, useRef, type ReactNode } from 'react';
+import { Component, lazy, Suspense, useEffect, type ReactNode } from 'react';
 import { Mark } from './brand/Logo';
 import { AuthGate } from './components/auth/AuthGate';
-import { AddPlatformDialog } from './components/dialogs/AddPlatformDialog';
 import { CommandPalette } from './components/dialogs/CommandPalette';
 import { ConnectPostDialog } from './components/dialogs/ConnectPostDialog';
 import { MoveDialog } from './components/dialogs/MoveDialog';
@@ -18,10 +16,8 @@ import { IS_PREVIEW, LIVE_URL } from './lib/env';
 import { SAVE_EVENT } from './lib/events';
 import { navigate, parseHash, paths, sectionOf, useRoute, type Route } from './lib/router';
 import { openNewDocDialog } from './state/actions';
-import { initAutoBackup, notifyContentChanged } from './state/backup';
 import { useConfirm, useMenu } from './state/feedback';
 import { focusDay, newNote, usePersonalUpkeep } from './state/personal';
-import { db } from './state/repo';
 import { resolveTheme, useSettings } from './state/settings';
 import { useUI } from './state/ui';
 import { useWorkspace, WorkspaceProvider } from './state/workspace';
@@ -193,8 +189,6 @@ function RouteView({ route }: { route: Route }) {
           <DocView id={route.id} />
         </Suspense>
       );
-    case 'library':
-      return <ContentView scope={{ kind: 'library' }} />;
     case 'pipeline':
       return <PipelineView />;
     case 'calendar':
@@ -231,39 +225,6 @@ function RouteView({ route }: { route: Route }) {
   );
 }
 
-/** Restores the backup folder and reports every content and personal change to it. */
-function useAutoBackup() {
-  const ws = useWorkspace();
-  const first = useRef(true);
-  // A cheap fingerprint of the personal tables: changes whenever anything in them does.
-  const personalStamp = useLiveQuery(async () => {
-    const tables = [db.nonnegs, db.tasks, db.goals, db.journal, db.notes] as const;
-    const parts = await Promise.all(
-      tables.map(async (t) => {
-        let latest = 0;
-        let count = 0;
-        await t.each((r: { updatedAt: number }) => {
-          count++;
-          if (r.updatedAt > latest) latest = r.updatedAt;
-        });
-        return `${count}:${latest}`;
-      }),
-    );
-    return parts.join('|');
-  }, []);
-  useEffect(() => {
-    void initAutoBackup();
-  }, []);
-  useEffect(() => {
-    if (personalStamp === undefined) return;
-    if (first.current) {
-      first.current = false;
-      return;
-    }
-    notifyContentChanged();
-  }, [ws, personalStamp]);
-}
-
 /** Remembers the section (Personal / Content OS) and the last page opened in each. */
 function useSectionMemory(route: Route) {
   useEffect(() => {
@@ -277,7 +238,6 @@ function useSectionMemory(route: Route) {
 
 function Shell() {
   useShortcuts();
-  useAutoBackup();
   usePersonalUpkeep();
   const route = useRoute();
   useSectionMemory(route);
@@ -309,7 +269,6 @@ function Shell() {
       <SpaceDialog />
       <MoveDialog />
       <SettingsDialog />
-      <AddPlatformDialog />
       <ConnectPostDialog />
       <MenuHost />
       <ConfirmHost />

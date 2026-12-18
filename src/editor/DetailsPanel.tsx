@@ -6,7 +6,7 @@ import { Button, cx, IconButton } from '../components/ui/Button';
 import { formatDuration, spokenSeconds } from '../lib/content';
 import { formatRelative, todayISO } from '../lib/dates';
 import { METRIC_LABELS, STATUS_META } from '../lib/meta';
-import { platformInfo } from '../lib/platforms';
+import { canonicalPlatforms, platformInfo } from '../lib/platforms';
 import { METRIC_KEYS, STATUSES, type Doc, type DocFont, type DocPatch, type MetricKey } from '../lib/types';
 import { openMenu } from '../state/feedback';
 import { repo } from '../state/repo';
@@ -63,7 +63,10 @@ export function DetailsPanel({ doc, ws, stats, onClose }: { doc: Doc; ws: Worksp
   const hasSelection = stats.selChars > 0;
   const chars = hasSelection ? stats.selChars : stats.chars;
   // Length meters for the selected platforms that have a known limit.
-  const limited = doc.platforms.map((p) => platformInfo(ws.platforms, p)).filter((p) => p.limit !== null);
+  const platforms = canonicalPlatforms(ws.platforms, doc.platforms);
+  const limited = platforms.map((p) => platformInfo(ws.platforms, p)).filter((p) => p.limit !== null);
+  // The offered platforms, plus any retired or custom one this post already carries, so it can be taken off.
+  const platformChoices = [...ws.platforms.list, ...platforms.filter((id) => !ws.platforms.list.some((p) => p.id === id)).map((id) => platformInfo(ws.platforms, id))];
 
   return (
     <aside
@@ -119,15 +122,15 @@ export function DetailsPanel({ doc, ws, stats, onClose }: { doc: Doc; ws: Worksp
 
             <Section label="Platforms">
               <div className="grid grid-cols-7 gap-1.5">
-                {ws.platforms.list.map(({ id, name }) => {
-                  const on = doc.platforms.includes(id);
+                {platformChoices.map(({ id, name }) => {
+                  const on = platforms.includes(id);
                   return (
                     <button
                       key={id}
                       aria-pressed={on}
                       aria-label={name}
                       data-tip={name}
-                      onClick={() => update({ platforms: on ? doc.platforms.filter((x) => x !== id) : [...doc.platforms, id] })}
+                      onClick={() => update({ platforms: on ? platforms.filter((x) => x !== id) : [...platforms, id] })}
                       className={cx(
                         'flex aspect-square items-center justify-center rounded-[10px] border transition-all',
                         on ? 'border-fg-3 bg-active text-fg' : 'border-line text-fg-4 hover:border-line-strong hover:text-fg-2',
@@ -137,14 +140,6 @@ export function DetailsPanel({ doc, ws, stats, onClose }: { doc: Doc; ws: Worksp
                     </button>
                   );
                 })}
-                <button
-                  aria-label="Add a platform"
-                  data-tip="Add a platform"
-                  onClick={() => useUI.getState().set({ addPlatform: { docId: doc.id } })}
-                  className="flex aspect-square items-center justify-center rounded-[10px] border border-dashed border-line-strong text-fg-4 transition-colors hover:border-fg-3 hover:text-fg"
-                >
-                  <Plus size={15} />
-                </button>
               </div>
             </Section>
 

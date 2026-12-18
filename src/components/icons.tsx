@@ -23,7 +23,6 @@ import {
   PenLine,
   Rocket,
   Sparkles,
-  SquarePlay,
   Star,
   StickyNote,
   Store,
@@ -74,11 +73,9 @@ export function spaceIcon(key: string): LucideIcon {
 export const TEMPLATE_ICONS: Record<TemplateIcon, LucideIcon> = {
   file: FileText,
   clapperboard: Clapperboard,
-  video: SquarePlay,
   layers: Layers,
   briefcase: Briefcase,
   thread: ListOrdered,
   lightbulb: Lightbulb,
-  archive: Archive,
   note: StickyNote,
 };

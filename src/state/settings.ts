@@ -14,10 +14,6 @@ interface SettingsState {
   /** The day timeline's first and last hour (0–23). */
   dayStart: number;
   dayEnd: number;
-  /** When the last backup (export or automatic) was written. */
-  lastBackupAt: number | null;
-  /** Home's backup reminder was dismissed at this time. */
-  backupNudgeDismissedAt: number | null;
   set: (patch: Partial<Omit<SettingsState, 'set'>>) => void;
 }
 
@@ -32,8 +28,6 @@ export const useSettings = create<SettingsState>()(
       defaultFont: 'sans',
       dayStart: 6,
       dayEnd: 23,
-      lastBackupAt: null,
-      backupNudgeDismissedAt: null,
       set: (patch) => set(patch),
     }),
     { name: 'infin8.settings', version: 1 },

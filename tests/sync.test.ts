@@ -102,7 +102,8 @@ describe('change tracking', () => {
     const { db, repo } = device();
     const space = await repo.createSpace({ name: 'Brand' });
     const doc = await repo.createDoc({ spaceId: space.id, title: 'Hello', content: text('Hi') });
-    const platform = await repo.createPlatform({ name: 'Bluesky', url: 'https://bsky.app', domain: 'bsky.app', icon: { kind: 'monogram', text: 'B' }, limit: 300 });
+    const platform = { id: 'custom-bsky', name: 'Bluesky', url: 'https://bsky.app', domain: 'bsky.app', icon: { kind: 'monogram' as const, text: 'B' }, limit: 300, createdAt: 1, updatedAt: 1 };
+    await db.platforms.add(platform); // from older versions, which could add platforms
     await db.meta.put({ key: 'something', value: 1 });
     expect(await outboxKeys(db)).toEqual([`content:${doc.id}`, `doc:${doc.id}`, `platform:${platform.id}`, `space:${space.id}`].sort());
 

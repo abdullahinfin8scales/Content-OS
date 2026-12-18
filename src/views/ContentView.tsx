@@ -1,4 +1,4 @@
-import { ArrowDownUp, Check, ChevronDown, Ellipsis, FilePlus, FolderPlus, LayoutGrid, Library, Rows3, Search, Tag, X } from 'lucide-react';
+import { ArrowDownUp, Check, ChevronDown, Ellipsis, FilePlus, FolderPlus, LayoutGrid, Rows3, Search, Tag, X } from 'lucide-react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { DocCard, DocRow, DocTableHeader, FolderTile } from '../components/docs/DocItems';
 import { folderMenu, spaceMenu } from '../components/itemMenus';
@@ -16,7 +16,7 @@ import { openMenu } from '../state/feedback';
 import { useUI } from '../state/ui';
 import { useWorkspace } from '../state/workspace';
 
-type Scope = { kind: 'library' } | { kind: 'space'; space: Space } | { kind: 'folder'; folder: Folder; space: Space };
+type Scope = { kind: 'space'; space: Space } | { kind: 'folder'; folder: Folder; space: Space };
 type SortKey = 'updated' | 'created' | 'title' | 'publish';
 
 const SORTS: Record<SortKey, string> = {
@@ -37,9 +37,9 @@ export function ContentView({ scope }: { scope: Scope }) {
   const [kind, setKind] = useState<'all' | 'content' | 'note'>('all');
   const [tag, setTag] = useState<string | null>(null);
   const [sort, setSort] = useState<SortKey>('updated');
-  const [nested, setNested] = useState(scope.kind === 'library');
+  const [nested, setNested] = useState(false);
 
-  const scopeId = scope.kind === 'library' ? 'library' : scope.kind === 'space' ? scope.space.id : scope.folder.id;
+  const scopeId = scope.kind === 'space' ? scope.space.id : scope.folder.id;
   useEffect(() => {
     // Reset filters when switching between folders/spaces.
     setQuery('');
@@ -47,20 +47,18 @@ export function ContentView({ scope }: { scope: Scope }) {
     setPlatform(null);
     setKind('all');
     setTag(null);
-    setNested(scope.kind === 'library');
+    setNested(false);
     if (scope.kind === 'space') rememberLocation({ spaceId: scope.space.id, folderId: null });
     if (scope.kind === 'folder') rememberLocation({ spaceId: scope.folder.spaceId, folderId: scope.folder.id });
   }, [scopeId]);
 
-  const location = scope.kind === 'library' ? null : { spaceId: scope.space.id, folderId: scope.kind === 'folder' ? scope.folder.id : null };
+  const location = { spaceId: scope.space.id, folderId: scope.kind === 'folder' ? scope.folder.id : null };
 
   const subfolders = useMemo(() => {
-    if (scope.kind === 'library') return [];
     return ws.foldersIn.get(containerKey(scope.space.id, scope.kind === 'folder' ? scope.folder.id : null)) ?? [];
   }, [ws, scope]);
 
   const baseDocs = useMemo(() => {
-    if (scope.kind === 'library') return ws.docs;
     if (scope.kind === 'space') return nested ? ws.docs.filter((d) => d.spaceId === scope.space.id) : (ws.docsIn.get(containerKey(scope.space.id, null)) ?? []);
     if (!nested) return ws.docsIn.get(scope.folder.id) ?? [];
     const ids = descendantFolderIds(ws.folders, scope.folder.id);
@@ -73,7 +71,7 @@ export function ContentView({ scope }: { scope: Scope }) {
     const list = baseDocs.filter((d) => {
       if (kind !== 'all' && d.kind !== kind) return false;
       if (statuses.length && (d.kind !== 'content' || !statuses.includes(d.status))) return false;
-      if (platform && !d.platforms.includes(platform)) return false;
+      if (platform && !d.platforms.some((p) => ws.platforms.canonical(p) === platform)) return false;
       if (tag && !d.tags.includes(tag)) return false;
       if (q && !d.title.toLowerCase().includes(q) && !d.excerpt.toLowerCase().includes(q) && !d.tags.some((t) => t.toLowerCase().includes(q)))
         return false;
@@ -89,7 +87,7 @@ export function ContentView({ scope }: { scope: Scope }) {
   }, [baseDocs, query, statuses, platform, kind, tag, sort]);
 
   const filtered = !!(query || statuses.length || platform || kind !== 'all' || tag);
-  const showLocation = scope.kind === 'library' || nested;
+  const showLocation = nested;
 
   /* ------------------------------ header ------------------------------ */
 
@@ -97,11 +95,7 @@ export function ContentView({ scope }: { scope: Scope }) {
   let title: string;
   let eyebrow: string;
   let icon = null;
-  if (scope.kind === 'library') {
-    crumbs = [{ label: 'Library', icon: <Library size={14} /> }];
-    title = 'Library';
-    eyebrow = 'Everything you have written';
-  } else if (scope.kind === 'space') {
+  if (scope.kind === 'space') {
     crumbs = [{ label: scope.space.name, icon: <SpaceGlyph space={scope.space} size="sm" /> }];
     title = scope.space.name;
     eyebrow = 'Space';
@@ -124,8 +118,7 @@ export function ContentView({ scope }: { scope: Scope }) {
     </>
   );
 
-  const moreMenu =
-    scope.kind === 'space' ? spaceMenu(ws, scope.space) : scope.kind === 'folder' ? folderMenu(ws, scope.folder) : null;
+  const moreMenu = scope.kind === 'space' ? spaceMenu(ws, scope.space) : folderMenu(ws, scope.folder);
 
   return (
     <>
@@ -139,11 +132,9 @@ export function ContentView({ scope }: { scope: Scope }) {
             <IconButton label="Grid view" active={layout === 'grid'} onClick={() => setUI({ libraryLayout: 'grid' })}>
               <LayoutGrid size={16} />
             </IconButton>
-            {moreMenu && (
-              <IconButton label="More" onClick={(e) => openMenu(e.currentTarget, moreMenu, { align: 'end' })}>
-                <Ellipsis size={16} />
-              </IconButton>
-            )}
+            <IconButton label="More" onClick={(e) => openMenu(e.currentTarget, moreMenu, { align: 'end' })}>
+              <Ellipsis size={16} />
+            </IconButton>
           </>
         }
       />
@@ -155,20 +146,14 @@ export function ContentView({ scope }: { scope: Scope }) {
             meta={meta}
             icon={icon}
             actions={
-              location ? (
-                <>
-                  <Button icon={<FolderPlus size={15} />} onClick={() => void newFolder(location.spaceId, location.folderId, ws)}>
-                    New folder
-                  </Button>
-                  <Button variant="primary" icon={<FilePlus size={15} />} onClick={() => openNewDocDialog(location)}>
-                    New document
-                  </Button>
-                </>
-              ) : (
-                <Button variant="primary" icon={<FilePlus size={15} />} onClick={() => openNewDocDialog()}>
+              <>
+                <Button icon={<FolderPlus size={15} />} onClick={() => void newFolder(location.spaceId, location.folderId, ws)}>
+                  New folder
+                </Button>
+                <Button variant="primary" icon={<FilePlus size={15} />} onClick={() => openNewDocDialog(location)}>
                   New document
                 </Button>
-              )
+              </>
             }
           />
 
@@ -260,19 +245,17 @@ export function ContentView({ scope }: { scope: Scope }) {
               />
             )}
             <span className="flex-1" />
-            {scope.kind !== 'library' && (
-              <button
-                onClick={() => setNested(!nested)}
-                className={cx(
-                  'flex h-8 items-center gap-1.5 rounded-[10px] px-2.5 text-[12.5px] transition-colors',
-                  nested ? 'bg-active text-fg' : 'text-fg-3 hover:bg-hover hover:text-fg',
-                )}
-                aria-pressed={nested}
-              >
-                {nested && <Check size={13} />}
-                Include subfolders
-              </button>
-            )}
+            <button
+              onClick={() => setNested(!nested)}
+              className={cx(
+                'flex h-8 items-center gap-1.5 rounded-[10px] px-2.5 text-[12.5px] transition-colors',
+                nested ? 'bg-active text-fg' : 'text-fg-3 hover:bg-hover hover:text-fg',
+              )}
+              aria-pressed={nested}
+            >
+              {nested && <Check size={13} />}
+              Include subfolders
+            </button>
             <FilterButton
               label={SORTS[sort]}
               icon={<ArrowDownUp size={13} />}
@@ -308,10 +291,10 @@ export function ContentView({ scope }: { scope: Scope }) {
               ) : (
                 <EmptyState
                   compact
-                  title={scope.kind === 'library' ? 'Your library is empty' : 'No documents here yet'}
+                  title="No documents here yet"
                   body="Start with a template — a short-form script, a carousel, a thread — or a blank page."
                   action={
-                    <Button variant="primary" icon={<FilePlus size={15} />} onClick={() => (location ? void quickNewDoc(ws, location) : openNewDocDialog())}>
+                    <Button variant="primary" icon={<FilePlus size={15} />} onClick={() => void quickNewDoc(ws, location)}>
                       New document
                     </Button>
                   }
