@@ -1,6 +1,7 @@
 import {
   BookOpen,
   CalendarDays,
+  ChartNoAxesColumn,
   CornerDownLeft,
   FilePlus,
   FileText,
@@ -88,6 +89,7 @@ function buildActions(ws: Workspace, close: () => void): Omit<Result, 'score'>[]
     { id: 'g:journal', group: 'Go to', label: 'Journal', icon: <BookOpen size={15} />, run: go(paths.journal()) },
     { id: 'g:notes', group: 'Go to', label: 'Notes', icon: <StickyNote size={15} />, run: go(paths.notes()) },
     { id: 'g:home', group: 'Go to', label: 'Content OS overview', icon: <House size={15} />, run: go(paths.content()) },
+    { id: 'g:posts', group: 'Go to', label: 'Posts', detail: 'Instagram numbers', icon: <ChartNoAxesColumn size={15} />, run: go(paths.posts()) },
     { id: 'g:pipeline', group: 'Go to', label: 'Pipeline', icon: <SquareKanban size={15} />, run: go(paths.pipeline()) },
     { id: 'g:calendar', group: 'Go to', label: 'Calendar', icon: <CalendarDays size={15} />, run: go(paths.calendar()) },
     { id: 'g:trash', group: 'Go to', label: 'Trash', icon: <Trash size={15} />, run: go(paths.trash()) },

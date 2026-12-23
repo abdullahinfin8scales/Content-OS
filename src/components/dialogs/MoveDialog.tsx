@@ -27,12 +27,13 @@ export function MoveDialog() {
   const currentKey = !subject ? '' : 'title' in subject ? optionKey(subject.spaceId, subject.folderId) : optionKey(subject.spaceId, subject.parentId);
 
   const options = useMemo(() => {
-    if (!item) return [];
+    if (!item || !subject) return [];
     const exclude = item.kind === 'folder' ? new Set([item.id, ...descendantFolderIds(ws.folders, item.id)]) : undefined;
-    const all = locationOptions(ws, { exclude, threads: item.kind === 'doc' });
+    // Only places of the same owner: nothing moves between your spaces and a teammate's.
+    const all = locationOptions(ws, { exclude, threads: item.kind === 'doc', owner: ws.ownerOf(subject.spaceId) });
     const q = query.trim().toLowerCase();
     return q ? all.filter((o) => o.path.toLowerCase().includes(q)) : all;
-  }, [ws, item, query]);
+  }, [ws, item, subject, query]);
 
   const close = () => set({ moveItem: null });
 

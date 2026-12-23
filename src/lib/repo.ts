@@ -7,6 +7,7 @@ import type {
   Doc,
   DocFont,
   DocKind,
+  DocLive,
   DocPatch,
   Folder,
   ID,
@@ -14,11 +15,19 @@ import type {
   Platform,
   RichNode,
   Space,
+  SpaceAccess,
   SpaceColor,
   Status,
 } from './types';
 
 export class RepoError extends Error {}
+
+/* What teammates may do in a space shared with them (mirrors the server's rules in
+   supabase/migrations/0003_teams.sql, which enforce them again). */
+export const VIEW_ONLY = 'This space is view only.';
+export const OWNER_ONLY = 'Only the owner can change this space.';
+export const CROSS_OWNER = 'Documents can’t move between your spaces and a teammate’s.';
+export const PURGE_OWNER_ONLY = 'Only the owner can delete this for good.';
 
 export interface NewDocInput {
   spaceId: ID;
@@ -55,6 +64,34 @@ function derived(json: RichNode) {
 export class Repo {
   constructor(readonly db: ContentDB) {}
 
+  /* ----------------------------- Access ----------------------------- */
+
+  /** Your relation to a space: yours, or shared with you as editor or viewer. */
+  async access(spaceId: ID): Promise<SpaceAccess> {
+    return (await this.db.shares.get(spaceId))?.role ?? 'owner';
+  }
+
+  /** Whose space it is: `me` or the owner's account id. */
+  private async ownerOf(spaceId: ID): Promise<string> {
+    return (await this.db.shares.get(spaceId))?.ownerId ?? 'me';
+  }
+
+  private async checkEdit(spaceId: ID) {
+    if ((await this.access(spaceId)) === 'viewer') throw new RepoError(VIEW_ONLY);
+  }
+
+  private async checkOwnSpace(spaceId: ID) {
+    if (await this.db.shares.get(spaceId)) throw new RepoError(OWNER_ONLY);
+  }
+
+  private async checkSameOwner(a: ID, b: ID) {
+    if ((await this.ownerOf(a)) !== (await this.ownerOf(b))) throw new RepoError(CROSS_OWNER);
+  }
+
+  private async sharedIds(): Promise<Set<ID>> {
+    return new Set((await this.db.shares.toArray()).map((s) => s.spaceId));
+  }
+
   /* ----------------------------- Spaces ----------------------------- */
 
   async createSpace(input: { name: string; icon?: string; color?: SpaceColor }): Promise<Space> {
@@ -78,15 +115,18 @@ export class Repo {
   }
 
   async updateSpace(id: ID, patch: Partial<Pick<Space, 'name' | 'icon' | 'color'>>): Promise<void> {
+    await this.checkOwnSpace(id);
     const clean = { ...patch };
     if (clean.name !== undefined) clean.name = clean.name.trim() || 'Untitled space';
     await this.db.spaces.update(id, { ...clean, updatedAt: Date.now() });
   }
 
-  /** Moves a space one step up (-1) or down (+1) in the sidebar. */
+  /** Moves one of your spaces a step up (-1) or down (+1) in the sidebar. Shared spaces have their own list. */
   async reorderSpace(id: ID, direction: -1 | 1): Promise<void> {
-    await this.db.transaction('rw', this.db.spaces, async () => {
-      const list = (await this.db.spaces.toArray()).filter((s) => !s.deletedAt).sort(byOrder);
+    await this.db.transaction('rw', this.db.spaces, this.db.shares, async () => {
+      const shared = await this.sharedIds();
+      if (shared.has(id)) return;
+      const list = (await this.db.spaces.toArray()).filter((s) => !s.deletedAt && !shared.has(s.id)).sort(byOrder);
       const i = list.findIndex((s) => s.id === id);
       const j = i + direction;
       if (i < 0 || j < 0 || j >= list.length) return;
@@ -99,9 +139,10 @@ export class Repo {
   /* ----------------------------- Folders ---------------------------- */
 
   async createFolder(input: { spaceId: ID; parentId?: ID | null; name?: string }): Promise<Folder> {
-    return this.db.transaction('rw', this.db.spaces, this.db.folders, async () => {
+    return this.db.transaction('rw', this.db.spaces, this.db.folders, this.db.shares, async () => {
       const space = await this.db.spaces.get(input.spaceId);
       if (!space || space.deletedAt) throw new RepoError('Space not found');
+      await this.checkEdit(space.id);
       let parentId = input.parentId ?? null;
       if (parentId) {
         const parent = await this.db.folders.get(parentId);
@@ -125,14 +166,17 @@ export class Repo {
   }
 
   async renameFolder(id: ID, name: string): Promise<void> {
+    const folder = await this.db.folders.get(id);
+    if (folder) await this.checkEdit(folder.spaceId);
     await this.db.folders.update(id, { name: name.trim() || 'Untitled folder', updatedAt: Date.now() });
   }
 
   /** Re-parents a folder; moving across spaces carries every nested folder and doc along. */
   async moveFolder(id: ID, target: { spaceId: ID; parentId: ID | null }): Promise<void> {
-    await this.db.transaction('rw', this.db.spaces, this.db.folders, this.db.docs, async () => {
+    await this.db.transaction('rw', this.db.spaces, this.db.folders, this.db.docs, this.db.shares, async () => {
       const folder = await this.db.folders.get(id);
       if (!folder || folder.deletedAt) throw new RepoError('Folder not found');
+      await this.checkEdit(folder.spaceId);
       let spaceId = target.spaceId;
       const parentId = target.parentId;
       if (parentId) {
@@ -143,6 +187,8 @@ export class Repo {
       }
       const space = await this.db.spaces.get(spaceId);
       if (!space || space.deletedAt) throw new RepoError('Destination space not found');
+      await this.checkEdit(spaceId);
+      await this.checkSameOwner(folder.spaceId, spaceId);
 
       const folders = await this.db.folders.toArray();
       if (!canNestFolder(folders, id, parentId)) throw new RepoError('A folder can’t be moved into itself.');
@@ -163,9 +209,10 @@ export class Repo {
   /* ------------------------------ Docs ------------------------------ */
 
   async createDoc(input: NewDocInput): Promise<Doc> {
-    return this.db.transaction('rw', [this.db.spaces, this.db.folders, this.db.docs, this.db.contents, this.db.texts], async () => {
+    return this.db.transaction('rw', [this.db.spaces, this.db.folders, this.db.docs, this.db.contents, this.db.texts, this.db.shares], async () => {
       const space = await this.db.spaces.get(input.spaceId);
       if (!space || space.deletedAt) throw new RepoError('Space not found');
+      await this.checkEdit(space.id);
       let folderId = input.folderId ?? null;
       let position: number | undefined;
       if (folderId) {
@@ -223,19 +270,22 @@ export class Repo {
   }
 
   async updateDoc(id: ID, patch: DocPatch): Promise<void> {
+    const doc = await this.db.docs.get(id);
+    if (doc) await this.checkEdit(doc.spaceId);
     const clean: DocPatch = { ...patch };
     if (clean.tags) clean.tags = [...new Set(clean.tags.map((t) => t.trim()).filter(Boolean))];
     if (clean.platforms) clean.platforms = [...new Set(clean.platforms)];
     await this.db.docs.update(id, { ...clean, updatedAt: Date.now() });
   }
 
-  /** Persists editor content and refreshes the derived excerpt/counts. */
-  async saveContent(id: ID, json: RichNode): Promise<void> {
+  /** Persists editor content (with its mergeable form, when it has one) and refreshes the derived excerpt/counts. */
+  async saveContent(id: ID, json: RichNode, live?: DocLive): Promise<void> {
     const { text, excerpt, wordCount, charCount } = derived(json);
-    await this.db.transaction('rw', this.db.docs, this.db.contents, this.db.texts, async () => {
+    await this.db.transaction('rw', [this.db.docs, this.db.contents, this.db.texts, this.db.shares], async () => {
       const doc = await this.db.docs.get(id);
       if (!doc) return;
-      await this.db.contents.put({ id, json });
+      await this.checkEdit(doc.spaceId);
+      await this.db.contents.put({ id, json, ...(live ? { live } : {}) });
       await this.db.texts.put({ id, text });
       await this.db.docs.update(id, { excerpt, wordCount, charCount, updatedAt: Date.now() });
     });
@@ -245,10 +295,17 @@ export class Repo {
     return this.db.contents.get(id);
   }
 
+  /** Whether you may still change this document (it exists, and its space isn't view only for you). */
+  async canEditDoc(id: ID): Promise<boolean> {
+    const doc = await this.db.docs.get(id);
+    return !!doc && (await this.access(doc.spaceId)) !== 'viewer';
+  }
+
   async moveDoc(id: ID, target: { spaceId: ID; folderId: ID | null }): Promise<void> {
-    await this.db.transaction('rw', this.db.spaces, this.db.folders, this.db.docs, async () => {
+    await this.db.transaction('rw', this.db.spaces, this.db.folders, this.db.docs, this.db.shares, async () => {
       const doc = await this.db.docs.get(id);
       if (!doc || doc.deletedAt) throw new RepoError('Document not found');
+      await this.checkEdit(doc.spaceId);
       let spaceId = target.spaceId;
       const folderId = target.folderId;
       let intoThread = false;
@@ -261,6 +318,8 @@ export class Repo {
       const space = await this.db.spaces.get(spaceId);
       if (!space || space.deletedAt) throw new RepoError('Destination space not found');
       if (doc.spaceId === spaceId && doc.folderId === folderId) return;
+      await this.checkEdit(spaceId);
+      await this.checkSameOwner(doc.spaceId, spaceId);
       const position = intoThread ? await this.nextPosition(folderId!) : undefined;
       await this.db.docs.update(id, { spaceId, folderId, position, updatedAt: Date.now() });
     });
@@ -289,9 +348,10 @@ export class Repo {
    * post already belongs to one.
    */
   async ensureThread(docId: ID): Promise<Folder> {
-    return this.db.transaction('rw', this.db.spaces, this.db.folders, this.db.docs, async () => {
+    return this.db.transaction('rw', this.db.spaces, this.db.folders, this.db.docs, this.db.shares, async () => {
       const doc = await this.db.docs.get(docId);
       if (!doc || doc.deletedAt) throw new RepoError('Document not found');
+      await this.checkEdit(doc.spaceId);
       if (doc.folderId) {
         const current = await this.db.folders.get(doc.folderId);
         if (current?.kind === 'thread' && !current.deletedAt) return current;
@@ -348,6 +408,9 @@ export class Repo {
     if (afterId === docId) throw new RepoError('A post can’t follow itself.');
     const doc = await this.db.docs.get(docId);
     if (!doc || doc.deletedAt) throw new RepoError('Document not found');
+    const after = await this.db.docs.get(afterId);
+    await this.checkEdit(doc.spaceId);
+    if (after) await this.checkSameOwner(doc.spaceId, after.spaceId);
     const thread = await this.ensureThread(afterId);
     await this.db.transaction('rw', this.db.docs, async () => {
       if (doc.folderId !== thread.id) {
@@ -359,9 +422,10 @@ export class Repo {
 
   /** Moves a post one place earlier (-1) or later (+1) in its thread. */
   async movePost(docId: ID, direction: -1 | 1): Promise<void> {
-    await this.db.transaction('rw', this.db.folders, this.db.docs, async () => {
+    await this.db.transaction('rw', this.db.folders, this.db.docs, this.db.shares, async () => {
       const doc = await this.db.docs.get(docId);
       if (!doc?.folderId) return;
+      await this.checkEdit(doc.spaceId);
       const posts = await this.threadPosts(doc.folderId);
       const i = posts.findIndex((d) => d.id === docId);
       const j = i + direction;
@@ -373,9 +437,10 @@ export class Repo {
 
   /** Takes a post out of its thread and puts it where the thread lives. */
   async detachPost(docId: ID): Promise<void> {
-    await this.db.transaction('rw', this.db.folders, this.db.docs, async () => {
+    await this.db.transaction('rw', this.db.folders, this.db.docs, this.db.shares, async () => {
       const doc = await this.db.docs.get(docId);
       if (!doc?.folderId) return;
+      await this.checkEdit(doc.spaceId);
       const thread = await this.db.folders.get(doc.folderId);
       if (thread?.kind !== 'thread') return;
       await this.db.docs.update(docId, { spaceId: thread.spaceId, folderId: thread.parentId, position: undefined, updatedAt: Date.now() });
@@ -406,15 +471,17 @@ export class Repo {
   async trash(kind: ItemKind, id: ID): Promise<void> {
     const t = Date.now();
     const mark = { deletedAt: t, trashRootId: id };
-    await this.db.transaction('rw', this.db.spaces, this.db.folders, this.db.docs, async () => {
+    await this.db.transaction('rw', this.db.spaces, this.db.folders, this.db.docs, this.db.shares, async () => {
       if (kind === 'doc') {
         const doc = await this.db.docs.get(id);
+        if (doc) await this.checkEdit(doc.spaceId);
         if (doc && !doc.deletedAt) await this.db.docs.update(id, mark);
         return;
       }
       if (kind === 'folder') {
         const folder = await this.db.folders.get(id);
         if (!folder || folder.deletedAt) return;
+        await this.checkEdit(folder.spaceId);
         const folders = await this.db.folders.where('spaceId').equals(folder.spaceId).toArray();
         const ids = [id, ...descendantFolderIds(folders, id)];
         const live = folders.filter((f) => ids.includes(f.id) && !f.deletedAt);
@@ -425,6 +492,7 @@ export class Repo {
       }
       const space = await this.db.spaces.get(id);
       if (!space || space.deletedAt) return;
+      await this.checkOwnSpace(id);
       await this.db.spaces.update(id, mark);
       const folders = await this.db.folders.where('spaceId').equals(id).toArray();
       await Promise.all(folders.filter((f) => !f.deletedAt).map((f) => this.db.folders.update(f.id, mark)));
@@ -436,12 +504,14 @@ export class Repo {
   /** Brings back an item and everything trashed together with it. */
   async restore(kind: ItemKind, id: ID): Promise<void> {
     const live = { deletedAt: null, trashRootId: null };
-    await this.db.transaction('rw', this.db.spaces, this.db.folders, this.db.docs, async () => {
+    await this.db.transaction('rw', this.db.spaces, this.db.folders, this.db.docs, this.db.shares, async () => {
       if (kind === 'space') {
         const space = await this.db.spaces.get(id);
         if (!space?.deletedAt) return;
+        await this.checkOwnSpace(id);
+        const shared = await this.sharedIds();
         const spaces = await this.db.spaces.toArray();
-        const order = spaces.filter((s) => !s.deletedAt).reduce((m, s) => Math.max(m, s.order), -1) + 1;
+        const order = spaces.filter((s) => !s.deletedAt && !shared.has(s.id)).reduce((m, s) => Math.max(m, s.order), -1) + 1;
         await this.db.spaces.update(id, { ...live, order });
         await this.restoreBatch(id, {});
         return;
@@ -450,6 +520,7 @@ export class Repo {
       if (kind === 'folder') {
         const folder = await this.db.folders.get(id);
         if (!folder?.deletedAt) return;
+        await this.checkEdit(folder.spaceId);
         const spaceId = await this.liveSpaceOr(folder.spaceId);
         let parentId = folder.parentId;
         if (parentId) {
@@ -463,6 +534,7 @@ export class Repo {
 
       const doc = await this.db.docs.get(id);
       if (!doc?.deletedAt) return;
+      await this.checkEdit(doc.spaceId);
       const spaceId = await this.liveSpaceOr(doc.spaceId);
       let folderId = doc.folderId;
       if (folderId) {
@@ -481,11 +553,12 @@ export class Repo {
     await Promise.all(docs.map((d) => this.db.docs.update(d.id, live)));
   }
 
-  /** The given space if it is alive, otherwise the first live space (created if needed). */
+  /** The given space if it is alive, otherwise your first live space (created if needed). */
   private async liveSpaceOr(spaceId: ID): Promise<ID> {
     const space = await this.db.spaces.get(spaceId);
     if (space && !space.deletedAt) return space.id;
-    const first = (await this.db.spaces.toArray()).filter((s) => !s.deletedAt).sort(byOrder)[0];
+    const shared = await this.sharedIds();
+    const first = (await this.db.spaces.toArray()).filter((s) => !s.deletedAt && !shared.has(s.id)).sort(byOrder)[0];
     if (first) return first.id;
     const t = Date.now();
     const restored: Space = {
@@ -505,7 +578,10 @@ export class Repo {
 
   /** Permanently deletes a trashed item and everything trashed with it. */
   async purge(kind: ItemKind, id: ID): Promise<void> {
-    await this.db.transaction('rw', [this.db.spaces, this.db.folders, this.db.docs, this.db.contents, this.db.texts], async () => {
+    await this.db.transaction('rw', [this.db.spaces, this.db.folders, this.db.docs, this.db.contents, this.db.texts, this.db.shares], async () => {
+      const item = kind === 'doc' ? await this.db.docs.get(id) : kind === 'folder' ? await this.db.folders.get(id) : null;
+      const spaceId = kind === 'space' ? id : item?.spaceId;
+      if (spaceId && (await this.db.shares.get(spaceId))) throw new RepoError(PURGE_OWNER_ONLY);
       if (kind === 'doc') {
         await this.deleteDocs([id]);
         return;
@@ -518,11 +594,13 @@ export class Repo {
     });
   }
 
+  /** Deletes for good everything in your Trash (items trashed in a teammate's space stay theirs to delete). */
   async emptyTrash(): Promise<void> {
-    await this.db.transaction('rw', [this.db.spaces, this.db.folders, this.db.docs, this.db.contents, this.db.texts], async () => {
-      const spaces = (await this.db.spaces.toArray()).filter((s) => s.deletedAt).map((s) => s.id);
-      const folders = (await this.db.folders.toArray()).filter((f) => f.deletedAt).map((f) => f.id);
-      const docs = (await this.db.docs.toArray()).filter((d) => d.deletedAt).map((d) => d.id);
+    await this.db.transaction('rw', [this.db.spaces, this.db.folders, this.db.docs, this.db.contents, this.db.texts, this.db.shares], async () => {
+      const shared = await this.sharedIds();
+      const spaces = (await this.db.spaces.toArray()).filter((s) => s.deletedAt && !shared.has(s.id)).map((s) => s.id);
+      const folders = (await this.db.folders.toArray()).filter((f) => f.deletedAt && !shared.has(f.spaceId)).map((f) => f.id);
+      const docs = (await this.db.docs.toArray()).filter((d) => d.deletedAt && !shared.has(d.spaceId)).map((d) => d.id);
       await this.db.spaces.bulkDelete(spaces);
       await this.db.folders.bulkDelete(folders);
       await this.deleteDocs(docs);

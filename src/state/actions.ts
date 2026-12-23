@@ -16,16 +16,18 @@ import type { Workspace } from './workspace';
  */
 export function defaultLocation(ws: Workspace): DocLocation | null {
   const last = useUI.getState().lastLocation;
-  if (last && ws.spaceById.get(last.spaceId) && !ws.spaceById.get(last.spaceId)!.deletedAt) {
+  // A view-only space is never a default (mistake 016), nor one no longer shared.
+  if (last && ws.spaceById.get(last.spaceId) && !ws.spaceById.get(last.spaceId)!.deletedAt && ws.spaces.some((s) => s.id === last.spaceId) && ws.canEdit(last.spaceId)) {
     const folder = last.folderId ? ws.folderById.get(last.folderId) : null;
     if (!last.folderId || (folder && !folder.deletedAt)) return outsideThread(ws.folderById, last);
     return { spaceId: last.spaceId, folderId: null };
   }
-  const first = ws.spaces[0];
+  const first = ws.spaces.find((s) => ws.canEdit(s.id));
   return first ? { spaceId: first.id, folderId: null } : null;
 }
 
-export function rememberLocation(location: DocLocation) {
+export function rememberLocation(location: DocLocation, ws?: Workspace) {
+  if (ws && !ws.canEdit(location.spaceId)) return;
   const current = useUI.getState().lastLocation;
   if (current?.spaceId === location.spaceId && current.folderId === location.folderId) return;
   useUI.getState().set({ lastLocation: location });

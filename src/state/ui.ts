@@ -33,7 +33,12 @@ interface UIState {
   newDoc: NewDocRequest | null;
   spaceDialog: { editId?: ID; then?: PendingDoc } | null;
   moveItem: { kind: 'doc' | 'folder'; id: ID } | null;
-  /** "Add a platform" dialog; `docId` also switches the new platform on for that document. */
+  /** "Share" dialog for one of your spaces. */
+  shareSpaceId: ID | null;
+  /** "Connect Instagram" dialog (with the setup steps). */
+  connectInstagram: boolean;
+  /** "Link to a script" dialog: pick the document an Instagram post belongs to. */
+  linkPostId: string | null;
   /** "Connect an existing post" dialog: the chosen post will follow `afterDocId`. */
   connectPost: { afterDocId: ID } | null;
   renamingId: ID | null;
@@ -62,6 +67,9 @@ export const useUI = create<UIState>()(
       newDoc: null,
       spaceDialog: null,
       moveItem: null,
+      shareSpaceId: null,
+      connectInstagram: false,
+      linkPostId: null,
       connectPost: null,
       renamingId: null,
       expanded: {},

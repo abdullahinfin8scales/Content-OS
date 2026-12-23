@@ -26,7 +26,8 @@ export function TopBar({ crumbs = [], actions, center }: { crumbs?: Crumb[]; act
           <PanelLeft size={17} />
         </IconButton>
       )}
-      <nav aria-label="Breadcrumb" className="flex min-w-0 flex-1 items-center gap-1 pl-1 text-[13px]">
+      {/* A long page name gives way first (down to 45%), so the link back stays readable on a phone. The weight is huge on purpose: losing a fraction of a pixel already cuts "Posts" to "Pos…". */}
+      <nav aria-label="Breadcrumb" className="flex min-w-0 flex-1 items-center gap-1 pl-1 text-[13px] [&_svg]:shrink-0">
         {crumbs.map((c, i) => {
           const last = i === crumbs.length - 1;
           const body = (
@@ -49,7 +50,7 @@ export function TopBar({ crumbs = [], actions, center }: { crumbs?: Crumb[]; act
                   {body}
                 </a>
               ) : (
-                <span className={cx('flex min-w-0 items-center gap-1.5 px-1.5 py-1', last ? 'font-medium text-fg' : 'text-fg-3')}>{body}</span>
+                <span className={cx('flex items-center gap-1.5 px-1.5 py-1', last ? 'min-w-[45%] shrink-[99999] font-medium text-fg' : 'min-w-0 text-fg-3')}>{body}</span>
               )}
             </Fragment>
           );

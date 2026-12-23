@@ -3,11 +3,24 @@ import { createContext, useContext, useMemo, type ReactNode } from 'react';
 import { buildPlatformRegistry, type PlatformRegistry } from '../lib/platforms';
 import { byThreadOrder } from '../lib/repo';
 import { compareNames, containerKey } from '../lib/tree';
-import type { CustomPlatform, Doc, Folder, ID, Space } from '../lib/types';
+import type { CustomPlatform, Doc, Folder, ID, Share, Space, SpaceAccess } from '../lib/types';
 import { db } from './repo';
 
 export interface Workspace {
+  /** Your spaces (in your order), then spaces shared with you (by name). */
   spaces: Space[];
+  /** Your own live spaces, in your order. */
+  ownSpaces: Space[];
+  /** Live spaces teammates shared with you, by name. */
+  sharedSpaces: Space[];
+  /** Spaces shared with you, by space id. */
+  shares: Map<ID, Share>;
+  /** Your relation to a space: `owner` (yours), `editor` or `viewer`. */
+  access: (spaceId: ID) => SpaceAccess;
+  /** Whether you can change things in a space (yours, or shared with you to edit). */
+  canEdit: (spaceId: ID) => boolean;
+  /** Whose space it is: `me` or the owner's account id (moves stay within one owner). */
+  ownerOf: (spaceId: ID) => string;
   folders: Folder[];
   docs: Doc[];
   trash: { spaces: Space[]; folders: Folder[]; docs: Doc[] };
@@ -35,9 +48,14 @@ function group<T>(items: T[], key: (item: T) => string): Map<string, T[]> {
   return map;
 }
 
-function build(raw: { spaces: Space[]; folders: Folder[]; docs: Doc[]; platforms: CustomPlatform[] }): Workspace {
-  const spaces = raw.spaces.filter((s) => !s.deletedAt).sort((a, b) => a.order - b.order);
+function build(raw: { spaces: Space[]; folders: Folder[]; docs: Doc[]; platforms: CustomPlatform[]; shares: Share[] }): Workspace {
+  const shares = new Map(raw.shares.map((s) => [s.spaceId, s]));
+  const live = raw.spaces.filter((s) => !s.deletedAt);
+  const ownSpaces = live.filter((s) => !shares.has(s.id)).sort((a, b) => a.order - b.order);
+  const sharedSpaces = live.filter((s) => shares.has(s.id)).sort((a, b) => compareNames(a.name, b.name));
+  const spaces = [...ownSpaces, ...sharedSpaces];
   const liveSpaceIds = new Set(spaces.map((s) => s.id));
+  const access = (spaceId: ID): SpaceAccess => shares.get(spaceId)?.role ?? 'owner';
   const folders = raw.folders.filter((f) => !f.deletedAt && liveSpaceIds.has(f.spaceId));
   const docs = raw.docs.filter((d) => !d.deletedAt && liveSpaceIds.has(d.spaceId));
 
@@ -52,6 +70,12 @@ function build(raw: { spaces: Space[]; folders: Folder[]; docs: Doc[]; platforms
 
   return {
     spaces,
+    ownSpaces,
+    sharedSpaces,
+    shares,
+    access,
+    canEdit: (spaceId) => access(spaceId) !== 'viewer',
+    ownerOf: (spaceId) => shares.get(spaceId)?.ownerId ?? 'me',
     folders,
     docs,
     trash: {
@@ -91,11 +115,12 @@ const WorkspaceContext = createContext<Workspace | null>(null);
 export function WorkspaceProvider({ children, fallback }: { children: ReactNode; fallback: ReactNode }) {
   const raw = useLiveQuery(
     () =>
-      db.transaction('r', [db.spaces, db.folders, db.docs, db.platforms], async () => ({
+      db.transaction('r', [db.spaces, db.folders, db.docs, db.platforms, db.shares], async () => ({
         spaces: await db.spaces.toArray(),
         folders: await db.folders.toArray(),
         docs: await db.docs.toArray(),
         platforms: await db.platforms.toArray(),
+        shares: await db.shares.toArray(),
       })),
     [],
   );

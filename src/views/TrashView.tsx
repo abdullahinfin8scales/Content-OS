@@ -6,6 +6,7 @@ import { Button, IconButton } from '../components/ui/Button';
 import { EmptyState } from '../components/ui/EmptyState';
 import { formatRelative } from '../lib/dates';
 import type { ID, ItemKind } from '../lib/types';
+import { reportError } from '../state/actions';
 import { confirmDialog, toast } from '../state/feedback';
 import { repo } from '../state/repo';
 import { useWorkspace } from '../state/workspace';
@@ -13,6 +14,8 @@ import { useWorkspace } from '../state/workspace';
 interface TrashEntry {
   kind: ItemKind;
   id: ID;
+  /** The space it belongs to (itself for a space). */
+  spaceId: ID;
   name: string;
   deletedAt: number;
   icon: ReactNode;
@@ -33,13 +36,14 @@ export function TrashView() {
       return parts.join(' · ') || 'Empty';
     };
     for (const s of ws.trash.spaces)
-      out.push({ kind: 'space', id: s.id, name: s.name, deletedAt: s.deletedAt!, icon: <SpaceGlyph space={s} size="md" />, detail: `Space · ${nested(s.id)}` });
+      out.push({ kind: 'space', id: s.id, spaceId: s.id, name: s.name, deletedAt: s.deletedAt!, icon: <SpaceGlyph space={s} size="md" />, detail: `Space · ${nested(s.id)}` });
     for (const f of ws.trash.folders.filter((f) => f.trashRootId === f.id))
-      out.push({ kind: 'folder', id: f.id, name: f.name, deletedAt: f.deletedAt!, icon: <FolderIcon size={16} className="text-fg-3" />, detail: `Folder · ${nested(f.id)}` });
+      out.push({ kind: 'folder', id: f.id, spaceId: f.spaceId, name: f.name, deletedAt: f.deletedAt!, icon: <FolderIcon size={16} className="text-fg-3" />, detail: `Folder · ${nested(f.id)}` });
     for (const d of ws.trash.docs.filter((d) => d.trashRootId === d.id))
       out.push({
         kind: 'doc',
         id: d.id,
+        spaceId: d.spaceId,
         name: d.title || 'Untitled',
         deletedAt: d.deletedAt!,
         icon: <FileText size={16} className="text-fg-3" />,
@@ -48,10 +52,26 @@ export function TrashView() {
     return out.sort((a, b) => b.deletedAt - a.deletedAt);
   }, [ws]);
 
+  // In a teammate's space: editors may restore what was trashed, only the owner deletes for good.
+  const shared = (e: TrashEntry) => ws.shares.has(e.spaceId);
+  const canRestore = (e: TrashEntry) => (e.kind === 'space' ? !shared(e) : ws.canEdit(e.spaceId));
+  const own = entries.filter((e) => !shared(e));
+
+  const restore = async (e: TrashEntry) => {
+    try {
+      await repo.restore(e.kind, e.id);
+      toast('Restored');
+    } catch (err) {
+      reportError(err);
+    }
+  };
+
   const empty = async () => {
     const ok = await confirmDialog({
       title: 'Empty the Trash?',
-      message: 'Everything in the Trash will be deleted permanently. This can’t be undone.',
+      message: entries.length > own.length
+        ? 'Everything you deleted from your own spaces will be deleted permanently. Items from teammates’ spaces stay for their owners. This can’t be undone.'
+        : 'Everything in the Trash will be deleted permanently. This can’t be undone.',
       confirmLabel: 'Delete permanently',
       danger: true,
     });
@@ -75,7 +95,7 @@ export function TrashView() {
       <TopBar
         crumbs={[{ label: 'Trash', icon: <Trash size={14} /> }]}
         actions={
-          entries.length > 0 && (
+          own.length > 0 && (
             <Button size="sm" variant="ghost" className="text-danger!" onClick={() => void empty()}>
               Empty trash
             </Button>
@@ -102,14 +122,19 @@ export function TrashView() {
                     <div className="truncate text-[13.5px] font-medium text-fg">{e.name}</div>
                     <div className="truncate text-[12px] text-fg-4">
                       {e.detail} · deleted {formatRelative(e.deletedAt)}
+                      {shared(e) && ` · ${ws.shares.get(e.spaceId)!.ownerName}’s space`}
                     </div>
                   </div>
-                  <Button size="sm" icon={<ArchiveRestore size={14} />} onClick={() => void repo.restore(e.kind, e.id).then(() => toast('Restored'))}>
-                    Restore
-                  </Button>
-                  <IconButton label="Delete permanently" size="sm" className="hover:text-danger!" onClick={() => void purge(e)}>
-                    <X size={15} />
-                  </IconButton>
+                  {canRestore(e) && (
+                    <Button size="sm" icon={<ArchiveRestore size={14} />} onClick={() => void restore(e)}>
+                      Restore
+                    </Button>
+                  )}
+                  {!shared(e) && (
+                    <IconButton label="Delete permanently" size="sm" className="hover:text-danger!" onClick={() => void purge(e)}>
+                      <X size={15} />
+                    </IconButton>
+                  )}
                 </div>
               ))}
             </div>

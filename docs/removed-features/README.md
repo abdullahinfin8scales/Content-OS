@@ -16,6 +16,9 @@ Features taken out of the app, and why. Every agent session loads this list auto
 | [010](010-backups.md) | 2026-12-16 | Folder backups, JSON export/restore, backup status and reminder, "Protect from cleanup" | "We're going to be connecting Supabase for all the db work" | Supabase as the data home + nightly encrypted database export (GitHub Action) |
 | [011](011-library-page.md) | 2026-12-16 | The Library page (`#library`) | Cleanup before team, metrics and calendar | Spaces tree, space/folder pages, Ctrl K; `#library` opens `#content` |
 | [012](012-extra-platforms-and-templates.md) | 2026-12-16 | TikTok, YouTube, Threads, Facebook; add-a-platform-from-a-link; Long-form video and Log-a-published-post templates | The user posts on Instagram, X, LinkedIn and Skool only | Four platforms (Skool new); old posts keep their platforms; 7 templates |
+| [013](013-open-sign-up.md) | 2026-12-18 | Open sign-up ("Create an account") | The user chose invite-only accounts, invited by them alone | Settings → Team → Invite: a one-time link the admin copies and sends |
+| [014](014-typed-in-instagram-numbers.md) | 2026-12-23 | Typed-in Performance numbers on a document linked to a tracked Instagram post | Live numbers from Instagram took their place | Live numbers + Analytics link in Details; typed-in fields stay for other platforms |
+| [015](015-teammates-own-instagram.md) | 2026-12-23 | Teammates connecting their own Instagram | One company account; the user wants the whole team to see the same numbers | Only the admin connects; everyone sees the dashboard, posts and numbers |
 
 ## Adding an entry
 

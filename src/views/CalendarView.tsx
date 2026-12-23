@@ -46,7 +46,8 @@ export function CalendarView() {
   const unscheduled = useMemo(
     () =>
       ws.docs
-        .filter((d) => d.kind === 'content' && !d.publishDate && (d.status === 'ready' || d.status === 'drafting'))
+        // Only what you can schedule: view-only docs of a teammate's space stay off this list.
+        .filter((d) => d.kind === 'content' && !d.publishDate && (d.status === 'ready' || d.status === 'drafting') && ws.canEdit(d.spaceId))
         .sort((a, b) => (a.status === b.status ? b.updatedAt - a.updatedAt : a.status === 'ready' ? -1 : 1)),
     [ws],
   );
@@ -167,7 +168,8 @@ function DayCell({
 
   const dragged = () => {
     const item = draggedItem();
-    return item?.kind === 'doc' ? ws.docById.get(item.id) ?? null : null;
+    const doc = item?.kind === 'doc' ? ws.docById.get(item.id) : undefined;
+    return doc && ws.canEdit(doc.spaceId) ? doc : null;
   };
 
   return (
@@ -219,8 +221,8 @@ function DayCell({
         <a
           key={d.id}
           href={paths.doc(d.id)}
-          draggable
-          onDragStart={(e) => startDrag(e, { kind: 'doc', id: d.id }, d.title || 'Untitled')}
+          draggable={ws.canEdit(d.spaceId)}
+          onDragStart={(e) => (ws.canEdit(d.spaceId) ? startDrag(e, { kind: 'doc', id: d.id }, d.title || 'Untitled') : e.preventDefault())}
           onDragEnd={endDrag}
           onContextMenu={(e) => {
             e.preventDefault();

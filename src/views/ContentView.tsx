@@ -48,11 +48,13 @@ export function ContentView({ scope }: { scope: Scope }) {
     setKind('all');
     setTag(null);
     setNested(false);
-    if (scope.kind === 'space') rememberLocation({ spaceId: scope.space.id, folderId: null });
-    if (scope.kind === 'folder') rememberLocation({ spaceId: scope.folder.spaceId, folderId: scope.folder.id });
-  }, [scopeId]);
+    if (scope.kind === 'space') rememberLocation({ spaceId: scope.space.id, folderId: null }, ws);
+    if (scope.kind === 'folder') rememberLocation({ spaceId: scope.folder.spaceId, folderId: scope.folder.id }, ws);
+  }, [scopeId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const location = { spaceId: scope.space.id, folderId: scope.kind === 'folder' ? scope.folder.id : null };
+  const editable = ws.canEdit(scope.space.id);
+  const share = ws.shares.get(scope.space.id);
 
   const subfolders = useMemo(() => {
     return ws.foldersIn.get(containerKey(scope.space.id, scope.kind === 'folder' ? scope.folder.id : null)) ?? [];
@@ -115,6 +117,7 @@ export function ContentView({ scope }: { scope: Scope }) {
     <>
       {total} document{total === 1 ? '' : 's'}
       {subfolders.length > 0 && ` · ${subfolders.length} folder${subfolders.length === 1 ? '' : 's'}`}
+      {share && ` · shared by ${share.ownerName}${editable ? '' : ' · view only'}`}
     </>
   );
 
@@ -146,14 +149,16 @@ export function ContentView({ scope }: { scope: Scope }) {
             meta={meta}
             icon={icon}
             actions={
-              <>
-                <Button icon={<FolderPlus size={15} />} onClick={() => void newFolder(location.spaceId, location.folderId, ws)}>
-                  New folder
-                </Button>
-                <Button variant="primary" icon={<FilePlus size={15} />} onClick={() => openNewDocDialog(location)}>
-                  New document
-                </Button>
-              </>
+              editable ? (
+                <>
+                  <Button icon={<FolderPlus size={15} />} onClick={() => void newFolder(location.spaceId, location.folderId, ws)}>
+                    New folder
+                  </Button>
+                  <Button variant="primary" icon={<FilePlus size={15} />} onClick={() => openNewDocDialog(location)}>
+                    New document
+                  </Button>
+                </>
+              ) : undefined
             }
           />
 
@@ -292,11 +297,13 @@ export function ContentView({ scope }: { scope: Scope }) {
                 <EmptyState
                   compact
                   title="No documents here yet"
-                  body="Start with a template — a short-form script, a carousel, a thread — or a blank page."
+                  body={editable ? 'Start with a template — a short-form script, a carousel, a thread — or a blank page.' : `${share?.ownerName ?? 'The owner'} hasn’t added anything here yet.`}
                   action={
-                    <Button variant="primary" icon={<FilePlus size={15} />} onClick={() => void quickNewDoc(ws, location)}>
-                      New document
-                    </Button>
+                    editable ? (
+                      <Button variant="primary" icon={<FilePlus size={15} />} onClick={() => void quickNewDoc(ws, location)}>
+                        New document
+                      </Button>
+                    ) : undefined
                   }
                 />
               )}

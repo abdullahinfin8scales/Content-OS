@@ -17,6 +17,8 @@ export type Route =
   | { name: 'doc'; id: ID }
   | { name: 'space'; id: ID }
   | { name: 'folder'; id: ID }
+  | { name: 'posts' } // Instagram posts and their numbers
+  | { name: 'post'; id: ID } // one post, by Instagram's media id
   | { name: 'pipeline' }
   | { name: 'calendar' }
   // Shared
@@ -25,8 +27,8 @@ export type Route =
 
 export type Section = 'personal' | 'content';
 
-const VIEWS = new Set(['pipeline', 'calendar', 'trash', 'content', 'goals', 'nonnegotiables', 'journal', 'notes']);
-type ViewName = 'pipeline' | 'calendar' | 'trash' | 'content' | 'goals' | 'nonnegotiables' | 'journal' | 'notes';
+const VIEWS = new Set(['posts', 'pipeline', 'calendar', 'trash', 'content', 'goals', 'nonnegotiables', 'journal', 'notes']);
+type ViewName = 'posts' | 'pipeline' | 'calendar' | 'trash' | 'content' | 'goals' | 'nonnegotiables' | 'journal' | 'notes';
 
 /**
  * Hashes are plain names — `#pipeline`, `#doc-<id>` — so links survive hosts
@@ -49,8 +51,8 @@ export function parseHash(hash: string): Route {
   if (VIEWS.has(raw)) return { name: raw as ViewName };
   const day = raw.match(/^day-(.+)$/);
   if (day) return isISODate(day[1]) ? { name: 'day', date: day[1] } : { name: 'notfound' };
-  const m = raw.match(/^(doc|space|folder|goal|note)-(.+)$/);
-  if (m) return { name: m[1] as 'doc' | 'space' | 'folder' | 'goal' | 'note', id: m[2] };
+  const m = raw.match(/^(doc|space|folder|post|goal|note)-(.+)$/);
+  if (m) return { name: m[1] as 'doc' | 'space' | 'folder' | 'post' | 'goal' | 'note', id: m[2] };
   return { name: 'notfound' };
 }
 
@@ -70,6 +72,8 @@ export function sectionOf(route: Route): Section | null {
     case 'doc':
     case 'space':
     case 'folder':
+    case 'posts':
+    case 'post':
     case 'pipeline':
     case 'calendar':
       return 'content';
@@ -93,6 +97,9 @@ export const paths = {
   doc: (id: ID) => `#doc-${encodeURIComponent(id)}`,
   space: (id: ID) => `#space-${encodeURIComponent(id)}`,
   folder: (id: ID) => `#folder-${encodeURIComponent(id)}`,
+  /** Every Instagram post with its numbers. */
+  posts: () => '#posts',
+  post: (id: ID) => `#post-${encodeURIComponent(id)}`,
   pipeline: () => '#pipeline',
   calendar: () => '#calendar',
   trash: () => '#trash',

@@ -2,20 +2,26 @@ import { Component, lazy, Suspense, useEffect, type ReactNode } from 'react';
 import { Mark } from './brand/Logo';
 import { AuthGate } from './components/auth/AuthGate';
 import { CommandPalette } from './components/dialogs/CommandPalette';
+import { ConnectInstagramDialog } from './components/dialogs/ConnectInstagramDialog';
 import { ConnectPostDialog } from './components/dialogs/ConnectPostDialog';
+import { LinkPostDialog } from './components/dialogs/LinkPostDialog';
 import { MoveDialog } from './components/dialogs/MoveDialog';
 import { NewDocDialog } from './components/dialogs/NewDocDialog';
 import { SettingsDialog } from './components/dialogs/SettingsDialog';
+import { ShareDialog } from './components/dialogs/ShareDialog';
 import { SpaceDialog } from './components/dialogs/SpaceDialog';
 import { Sidebar } from './components/sidebar/Sidebar';
 import { TopBar } from './components/TopBar';
 import { Button, cx } from './components/ui/Button';
 import { EmptyState } from './components/ui/EmptyState';
 import { ConfirmHost, MenuHost, ToastHost, TooltipHost } from './components/ui/Hosts';
-import { IS_PREVIEW, LIVE_URL } from './lib/env';
+import { IS_PREVIEW, LIVE_URL, SYNC_ENABLED } from './lib/env';
 import { SAVE_EVENT } from './lib/events';
 import { navigate, parseHash, paths, sectionOf, useRoute, type Route } from './lib/router';
+import { docSchema } from './editor/extensions';
+import { recoverUnsaved } from './live/unsaved';
 import { openNewDocDialog } from './state/actions';
+import { repo } from './state/repo';
 import { useConfirm, useMenu } from './state/feedback';
 import { focusDay, newNote, usePersonalUpkeep } from './state/personal';
 import { resolveTheme, useSettings } from './state/settings';
@@ -25,6 +31,8 @@ import { CalendarView } from './views/CalendarView';
 import { ContentView } from './views/ContentView';
 import { HomeView } from './views/HomeView';
 import { PipelineView } from './views/PipelineView';
+import { PostsView } from './views/PostsView';
+import { PostView } from './views/PostView';
 import { ThreadView } from './views/ThreadView';
 import { TrashView } from './views/TrashView';
 import { DayView } from './views/personal/DayView';
@@ -76,11 +84,12 @@ function isTyping(target: EventTarget | null): boolean {
 function useShortcuts() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented) return;
+      // The full-screen dashboard covers everything: a window opened behind it couldn't be seen, but would take the keys.
+      if (e.defaultPrevented || document.querySelector('[data-wall]')) return;
       const mod = e.metaKey || e.ctrlKey;
       const ui = useUI.getState();
       const key = e.key.toLowerCase();
-      const dialogOpen = !!(ui.newDoc || ui.spaceDialog || ui.moveItem || ui.settingsOpen || useConfirm.getState().request || useMenu.getState().menu);
+      const dialogOpen = !!(ui.newDoc || ui.spaceDialog || ui.moveItem || ui.settingsOpen || ui.connectInstagram || ui.linkPostId || useConfirm.getState().request || useMenu.getState().menu);
 
       if (mod && key === 'k' && !e.shiftKey && !e.altKey) {
         e.preventDefault();
@@ -189,6 +198,10 @@ function RouteView({ route }: { route: Route }) {
           <DocView id={route.id} />
         </Suspense>
       );
+    case 'posts':
+      return <PostsView />;
+    case 'post':
+      return <PostView key={route.id} id={route.id} />;
     case 'pipeline':
       return <PipelineView />;
     case 'calendar':
@@ -237,6 +250,8 @@ function useSectionMemory(route: Route) {
 }
 
 function Shell() {
+  // Typing from the last moment before the app was closed.
+  useEffect(() => void recoverUnsaved(repo, docSchema()), []);
   useShortcuts();
   usePersonalUpkeep();
   const route = useRoute();
@@ -268,8 +283,11 @@ function Shell() {
       <NewDocDialog />
       <SpaceDialog />
       <MoveDialog />
+      {SYNC_ENABLED && <ShareDialog />}
       <SettingsDialog />
       <ConnectPostDialog />
+      {SYNC_ENABLED && <ConnectInstagramDialog />}
+      {SYNC_ENABLED && <LinkPostDialog />}
       <MenuHost />
       <ConfirmHost />
       <ToastHost />

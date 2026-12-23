@@ -132,7 +132,8 @@ function Column({ status, docs, ws, spaceId }: { status: Status; docs: Doc[]; ws
     const item = draggedItem();
     if (!item || item.kind !== 'doc') return null;
     const doc = ws.docById.get(item.id);
-    return doc && (doc.status !== status || doc.kind !== 'content') ? doc : null;
+    if (!doc || !ws.canEdit(doc.spaceId)) return null;
+    return doc.status !== status || doc.kind !== 'content' ? doc : null;
   };
 
   return (
@@ -202,11 +203,16 @@ function BoardCard({ doc, ws }: { doc: Doc; ws: Workspace }) {
   const [dragging, setDragging] = useState(false);
   const space = ws.spaceById.get(doc.spaceId);
   const overdue = doc.status === 'scheduled' && doc.publishDate && doc.publishDate < todayISO();
+  const editable = ws.canEdit(doc.spaceId);
   return (
     <a
       href={paths.doc(doc.id)}
-      draggable
+      draggable={editable}
       onDragStart={(e) => {
+        if (!editable) {
+          e.preventDefault();
+          return;
+        }
         startDrag(e, { kind: 'doc', id: doc.id }, doc.title || 'Untitled');
         setDragging(true);
       }}

@@ -6,12 +6,13 @@ describe('router', () => {
     expect(parseHash(paths.home())).toEqual({ name: 'home' });
     expect(parseHash('')).toEqual({ name: 'home' });
     expect(parseHash('#today')).toEqual({ name: 'home' });
-    for (const view of ['pipeline', 'calendar', 'trash', 'content', 'goals', 'nonnegotiables', 'journal', 'notes'] as const) {
+    for (const view of ['posts', 'pipeline', 'calendar', 'trash', 'content', 'goals', 'nonnegotiables', 'journal', 'notes'] as const) {
       expect(parseHash(paths[view]())).toEqual({ name: view });
     }
     expect(parseHash(paths.doc('abc123'))).toEqual({ name: 'doc', id: 'abc123' });
     expect(parseHash(paths.space('space-personal'))).toEqual({ name: 'space', id: 'space-personal' });
     expect(parseHash(paths.folder('f 1'))).toEqual({ name: 'folder', id: 'f 1' });
+    expect(parseHash(paths.post('17900000000000001'))).toEqual({ name: 'post', id: '17900000000000001' });
     expect(parseHash(paths.goal('g1'))).toEqual({ name: 'goal', id: 'g1' });
     expect(parseHash(paths.note('n1'))).toEqual({ name: 'note', id: 'n1' });
     expect(parseHash(paths.day('2026-11-20'))).toEqual({ name: 'day', date: '2026-11-20' });
@@ -27,6 +28,7 @@ describe('router', () => {
   it('marks unknown hashes as not found', () => {
     expect(parseHash('#settings')).toEqual({ name: 'notfound' });
     expect(parseHash('#doc-')).toEqual({ name: 'notfound' });
+    expect(parseHash('#post-')).toEqual({ name: 'notfound' });
     expect(parseHash('#day-tomorrow')).toEqual({ name: 'notfound' });
   });
 
@@ -35,6 +37,8 @@ describe('router', () => {
     expect(sectionOf(parseHash('#goals'))).toBe('personal');
     expect(sectionOf(parseHash('#content'))).toBe('content');
     expect(sectionOf(parseHash('#doc-x'))).toBe('content');
+    expect(sectionOf(parseHash('#posts'))).toBe('content');
+    expect(sectionOf(parseHash('#post-1'))).toBe('content');
     expect(sectionOf(parseHash('#trash'))).toBeNull();
   });
 });

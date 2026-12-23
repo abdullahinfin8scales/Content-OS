@@ -1,6 +1,7 @@
 import {
   ArrowDown,
   ArrowUp,
+  ChartNoAxesColumn,
   ClipboardCopy,
   CopyPlus,
   FilePlus,
@@ -15,10 +16,13 @@ import {
   Pin,
   PinOff,
   Plus,
+  LogOut,
   Spool,
   Trash,
   Unlink,
+  UserPlus,
 } from 'lucide-react';
+import { SYNC_ENABLED } from '../lib/env';
 import { navigate, paths } from '../lib/router';
 import type { Doc, Folder, Space } from '../lib/types';
 import {
@@ -34,13 +38,16 @@ import {
   trashItem,
 } from '../state/actions';
 import type { MenuItem } from '../state/feedback';
+import { postForDoc, useMetrics } from '../state/metrics';
 import { repo } from '../state/repo';
+import { leaveSpace } from '../state/team';
 import { useUI } from '../state/ui';
 import { threadOf, type Workspace } from '../state/workspace';
 
 const I = 15;
 
 export function newItemsMenu(ws: Workspace, spaceId: string, folderId: string | null): MenuItem[] {
+  if (!ws.canEdit(spaceId)) return [];
   return [
     { label: 'New document', icon: <FilePlus size={I} />, onSelect: () => void quickNewDoc(ws, { spaceId, folderId }) },
     { label: 'New from template…', icon: <LayoutGrid size={I} />, onSelect: () => openNewDocDialog({ spaceId, folderId }) },
@@ -49,14 +56,25 @@ export function newItemsMenu(ws: Workspace, spaceId: string, folderId: string | 
 }
 
 export function spaceMenu(ws: Workspace, space: Space): MenuItem[] {
-  const index = ws.spaces.findIndex((s) => s.id === space.id);
+  const share = ws.shares.get(space.id);
+  if (share) {
+    // A teammate's space: only its owner renames, shares or deletes it.
+    const items = newItemsMenu(ws, space.id, null);
+    return [
+      ...items,
+      ...(items.length ? [{ type: 'separator' } as MenuItem] : []),
+      { label: 'Leave space', icon: <LogOut size={I} />, onSelect: () => void leaveSpace(space.id, ws) },
+    ];
+  }
+  const index = ws.ownSpaces.findIndex((s) => s.id === space.id);
   return [
     ...newItemsMenu(ws, space.id, null),
     { type: 'separator' },
+    ...(SYNC_ENABLED ? [{ label: 'Share…', icon: <UserPlus size={I} />, onSelect: () => useUI.getState().set({ shareSpaceId: space.id }) } as MenuItem] : []),
     { label: 'Rename', icon: <Pencil size={I} />, onSelect: () => useUI.getState().set({ renamingId: space.id }) },
     { label: 'Icon & color…', icon: <Palette size={I} />, onSelect: () => useUI.getState().set({ spaceDialog: { editId: space.id } }) },
     { label: 'Move up', icon: <ArrowUp size={I} />, disabled: index <= 0, onSelect: () => void repo.reorderSpace(space.id, -1) },
-    { label: 'Move down', icon: <ArrowDown size={I} />, disabled: index === ws.spaces.length - 1, onSelect: () => void repo.reorderSpace(space.id, 1) },
+    { label: 'Move down', icon: <ArrowDown size={I} />, disabled: index === ws.ownSpaces.length - 1, onSelect: () => void repo.reorderSpace(space.id, 1) },
     { type: 'separator' },
     { label: 'Delete space', icon: <Trash size={I} />, danger: true, onSelect: () => void trashItem('space', space.id, ws) },
   ];
@@ -71,6 +89,12 @@ export function nextPostMenu(ws: Workspace, doc: Doc): MenuItem[] {
 }
 
 function threadMenu(ws: Workspace, thread: Folder): MenuItem[] {
+  if (!ws.canEdit(thread.spaceId)) {
+    return [
+      { label: 'Open thread', icon: <Spool size={I} />, onSelect: () => navigate(paths.folder(thread.id)) },
+      { label: 'Copy whole thread', icon: <ClipboardCopy size={I} />, onSelect: () => void copyThread(thread.id, ws) },
+    ];
+  }
   return [
     { label: 'Open thread', icon: <Spool size={I} />, onSelect: () => navigate(paths.folder(thread.id)) },
     { label: 'Add post', icon: <Plus size={I} />, onSelect: () => void appendPost(thread.id, ws) },
@@ -85,6 +109,7 @@ function threadMenu(ws: Workspace, thread: Folder): MenuItem[] {
 
 export function folderMenu(ws: Workspace, folder: Folder): MenuItem[] {
   if (folder.kind === 'thread') return threadMenu(ws, folder);
+  if (!ws.canEdit(folder.spaceId)) return [{ label: 'Open', icon: <FolderOpen size={I} />, onSelect: () => navigate(paths.folder(folder.id)) }];
   return [
     ...newItemsMenu(ws, folder.spaceId, folder.id),
     { type: 'separator' },
@@ -96,9 +121,23 @@ export function folderMenu(ws: Workspace, folder: Folder): MenuItem[] {
   ];
 }
 
+/** "Analytics", when the document's Post link is one of the tracked Instagram posts. */
+function analyticsItem(ws: Workspace, doc: Doc): MenuItem[] {
+  const post = postForDoc(doc, useMetrics.getState().posts, ws);
+  return post ? [{ label: 'Analytics', icon: <ChartNoAxesColumn size={I} />, onSelect: () => navigate(paths.post(post.id)) }] : [];
+}
+
 export function docMenu(ws: Workspace, doc: Doc, opts: { inSidebar?: boolean } = {}): MenuItem[] {
+  if (!ws.canEdit(doc.spaceId)) {
+    return [
+      { label: 'Open', icon: <FileText size={I} />, onSelect: () => navigate(paths.doc(doc.id)) },
+      ...analyticsItem(ws, doc),
+      { label: 'Copy as plain text', icon: <ClipboardCopy size={I} />, onSelect: () => void copyDocText(doc) },
+    ];
+  }
   return [
     { label: 'Open', icon: <FileText size={I} />, onSelect: () => navigate(paths.doc(doc.id)) },
+    ...analyticsItem(ws, doc),
     ...(opts.inSidebar
       ? [{ label: 'Rename', icon: <Pencil size={I} />, onSelect: () => useUI.getState().set({ renamingId: doc.id }) } as MenuItem]
       : []),

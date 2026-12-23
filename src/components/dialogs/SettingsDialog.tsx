@@ -12,9 +12,12 @@ import { confirmDialog, toast } from '../../state/feedback';
 import { db } from '../../state/repo';
 import { useSettings, type ThemePref } from '../../state/settings';
 import { syncNow, useSync } from '../../state/sync';
+import { saveMyName } from '../../state/team';
 import { useUI } from '../../state/ui';
 import { Button, cx } from '../ui/Button';
 import { Modal } from '../ui/Modal';
+import { InstagramSection } from './InstagramSection';
+import { TeamSection } from './TeamSection';
 
 function Row({ title, hint, children }: { title: string; hint?: ReactNode; children: ReactNode }) {
   return (
@@ -61,7 +64,7 @@ export function SettingsDialog() {
     const ok = await confirmDialog({
       title: 'Delete all data?',
       message: SYNC_ENABLED
-        ? 'Everything — tasks, goals, non-negotiables, journal, notes, spaces, folders and documents — will be erased permanently, from your account and from this laptop. This can’t be undone.'
+        ? 'Everything of yours — tasks, goals, non-negotiables, journal, notes, spaces, folders and documents — will be erased permanently, from your account and from this laptop. Spaces teammates shared with you stay theirs, and Instagram posts and numbers have their own Erase button above. This can’t be undone.'
         : 'Everything in this browser — tasks, goals, non-negotiables, journal, notes, spaces, folders and documents — will be erased permanently. This can’t be undone.',
       confirmLabel: 'Erase everything',
       danger: true,
@@ -77,15 +80,18 @@ export function SettingsDialog() {
     <Modal open={open} onClose={close} title="Settings" width={640} labelledBy="settings-title">
       <div className="px-6 pb-6">
         {SYNC_ENABLED && <AccountSection onDone={close} />}
+        {SYNC_ENABLED && <TeamSection />}
+        {SYNC_ENABLED && <InstagramSection />}
         {/* The first section heading takes focus, so Settings opens at the top instead of jumping to "Your name". */}
         <div className={cx('label-display mb-1 outline-none', SYNC_ENABLED ? 'mt-7' : 'mt-3')} tabIndex={-1} data-autofocus>
           Profile
         </div>
-        <Row title="Your name" hint="Used for the greeting on the Content OS overview.">
+        <Row title="Your name" hint={SYNC_ENABLED ? 'Used for the greeting, and shown to your team.' : 'Used for the greeting on the Content OS overview.'}>
           <input
             id="settings-name"
             value={settings.displayName}
             onChange={(e) => settings.set({ displayName: e.target.value })}
+            onBlur={(e) => SYNC_ENABLED && e.target.value.trim() && void saveMyName(e.target.value)}
             placeholder="Your name"
             className="field w-full text-[13px] sm:w-[220px]"
             maxLength={40}
@@ -254,7 +260,7 @@ function AccountSection({ onDone }: { onDone: () => void }) {
           Sign out
         </Button>
       </Row>
-      <Row title="Cloud sync" hint={failed ? `${status}. ${failed} item${failed === 1 ? '' : 's'} refused by the cloud (often a very large image).` : status}>
+      <Row title="Cloud sync" hint={failed ? `${status}. ${failed} item${failed === 1 ? '' : 's'} refused by the cloud (a very large image, or a teammate’s space you can no longer edit).` : status}>
         <Button size="sm" icon={phase === 'syncing' ? <Cloud size={14} /> : <RefreshCw size={14} />} disabled={phase === 'syncing'} onClick={() => void syncNow()}>
           Sync now
         </Button>

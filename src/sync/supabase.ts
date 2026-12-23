@@ -1,9 +1,14 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { SUPABASE_KEY, SUPABASE_URL } from '../lib/env';
-import { SyncError, type Change, type ServerRow, type SyncServer } from './engine';
+import { uid } from '../lib/ids';
+import { displayName, type ShareRole } from '../lib/types';
+import { SyncError, type Change, type PushReply, type ServerRow, type ShareRow, type SyncServer } from './engine';
 
 /** Where the browser keeps the sign-in session. */
 export const AUTH_STORAGE_KEY = 'infin8-content-os-auth';
+
+/** This page, so it can tell its own uploads from everyone else's (see src/live/pings.ts). */
+export const DEVICE_ID = uid(12);
 
 let client: SupabaseClient | null = null;
 
@@ -49,21 +54,53 @@ export function toSyncError(status: number, error: RpcFailure): SyncError {
   return new SyncError(message, 'server');
 }
 
-/** The cloud copy, reached through the two database functions in supabase/migrations. */
+async function currentUserId(): Promise<string> {
+  const { data } = await supabase().auth.getSession();
+  const id = data.session?.user.id;
+  if (!id) throw new SyncError('Your sign-in has expired.', 'auth');
+  return id;
+}
+
+/** The cloud copy, reached through the database functions in supabase/migrations (0003: teams). */
 export const supabaseServer: SyncServer = {
-  async push(changes: Change[]): Promise<ServerRow[]> {
-    const { data, error, status } = await supabase().rpc('push_records', { changes });
+  async push(changes: Change[]): Promise<PushReply> {
+    const { data, error, status } = await supabase().rpc('push_changes', { changes }).setHeader('x-device', DEVICE_ID);
     if (error) throw toSyncError(status, error);
-    return (data ?? []) as ServerRow[];
+    const reply = (data ?? {}) as Partial<PushReply>;
+    return { kept: reply.kept ?? [], refused: reply.refused ?? [] };
   },
-  async pull(since: string, afterKind: string, afterId: string, pageSize: number): Promise<ServerRow[]> {
-    const { data, error, status } = await supabase().rpc('pull_records', {
+  async pull(since: string, afterOwner: string | null, afterKind: string, afterId: string, pageSize: number): Promise<ServerRow[]> {
+    const { data, error, status } = await supabase().rpc('pull_changes', {
       since,
+      after_owner: afterOwner,
       after_kind: afterKind,
       after_id: afterId,
       page_size: pageSize,
     });
     if (error) throw toSyncError(status, error);
     return (data ?? []) as ServerRow[];
+  },
+  async shares(): Promise<ShareRow[]> {
+    const me = await currentUserId();
+    const sb = supabase();
+    const { data, error, status } = await sb.from('space_members').select('space_id, owner_id, role').eq('member_id', me);
+    if (error) throw toSyncError(status, error);
+    const rows = (data ?? []) as { space_id: string; owner_id: string; role: ShareRole }[];
+    if (!rows.length) return [];
+    const owners = [...new Set(rows.map((r) => r.owner_id))];
+    const people = await sb.from('profiles').select('id, name, email').in('id', owners);
+    if (people.error) throw toSyncError(people.status, people.error);
+    const byId = new Map(((people.data ?? []) as { id: string; name: string; email: string }[]).map((p) => [p.id, p]));
+    return rows.map((r) => ({ spaceId: r.space_id, ownerId: r.owner_id, ownerName: displayName(byId.get(r.owner_id)), role: r.role }));
+  },
+  async pullSpace(ownerId: string, spaceId: string): Promise<ServerRow[]> {
+    const { data, error, status } = await supabase().rpc('pull_space', { p_owner: ownerId, p_space: spaceId });
+    if (error) throw toSyncError(status, error);
+    return (data ?? []) as ServerRow[];
+  },
+  async spaceIndex(ownerId: string, spaceId: string): Promise<{ kind: string; id: string }[]> {
+    const { data, error, status } = await supabase().rpc('space_index', { p_owner: ownerId, p_space: spaceId });
+    if (error) throw toSyncError(status, error);
+    return (data ?? []) as { kind: string; id: string }[];
   },
 };

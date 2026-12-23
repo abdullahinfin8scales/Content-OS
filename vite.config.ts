@@ -8,7 +8,8 @@ import tailwindcss from '@tailwindcss/vite';
 /**
  * The site's Content-Security-Policy only lets the page talk to its own
  * address. The cloud copy lives at the Supabase project's address, so the
- * build writes that origin into dist/_headers (placeholder: __SUPABASE_ORIGIN__).
+ * build writes that origin into dist/_headers (placeholders: __SUPABASE_ORIGIN__,
+ * and __SUPABASE_WS__ for the live connection).
  * Taking it from the same setting the app uses means the two can't drift apart.
  */
 function supabaseCsp(supabaseUrl: string): Plugin {
@@ -25,8 +26,10 @@ function supabaseCsp(supabaseUrl: string): Plugin {
         origin = url.origin;
       }
       const text = readFileSync(file, 'utf8');
-      const out = origin ? text.replaceAll('__SUPABASE_ORIGIN__', origin) : text.replaceAll(' __SUPABASE_ORIGIN__', '');
-      if (out.includes('__SUPABASE_ORIGIN__')) throw new Error('dist/_headers: Supabase placeholder left over');
+      const out = origin
+        ? text.replaceAll('__SUPABASE_ORIGIN__', origin).replaceAll('__SUPABASE_WS__', origin.replace(/^https:/, 'wss:'))
+        : text.replaceAll(' __SUPABASE_ORIGIN__', '').replaceAll(' __SUPABASE_WS__', '');
+      if (out.includes('__SUPABASE_')) throw new Error('dist/_headers: Supabase placeholder left over');
       writeFileSync(file, out);
     },
   };

@@ -14,12 +14,21 @@ export interface AuthUser {
 /**
  * - `off`: no accounts (the claude.ai preview, or Supabase not configured).
  * - `recovery`: opened from a password-reset email; a new password is needed.
+ * - `link`: opened from a link the team admin sent (`?invite=` for a new
+ *   teammate, `?reset=` for a new sign-in link); a password is needed.
  */
-export type AuthStatus = 'off' | 'loading' | 'signedOut' | 'signedIn' | 'recovery';
+export type AuthStatus = 'off' | 'loading' | 'signedOut' | 'signedIn' | 'recovery' | 'link';
+
+/** A one-time link from the team admin (made by the `invite` Edge Function). */
+export interface TeamLink {
+  kind: 'invite' | 'reset';
+  token: string;
+}
 
 interface AuthState {
   status: AuthStatus;
   user: AuthUser | null;
+  link: TeamLink | null;
   /** Whether new accounts can be created (switched off once the owner's account exists); null until known. */
   signupOpen: boolean | null;
   /** Signed in from the saved session while the cloud couldn't be reached. */
@@ -29,9 +38,27 @@ interface AuthState {
 export const useAuth = create<AuthState>(() => ({
   status: SYNC_ENABLED ? 'loading' : 'off',
   user: null,
+  link: null,
   signupOpen: null,
   offline: false,
 }));
+
+/** `?invite=<token>` or `?reset=<token>` in the address (query, so it never clashes with #routes). */
+export function readTeamLink(search: string): TeamLink | null {
+  const params = new URLSearchParams(search);
+  const invite = params.get('invite');
+  if (invite) return { kind: 'invite', token: invite };
+  const reset = params.get('reset');
+  if (reset) return { kind: 'reset', token: reset };
+  return null;
+}
+
+function forgetTeamLink() {
+  const url = new URL(window.location.href);
+  url.searchParams.delete('invite');
+  url.searchParams.delete('reset');
+  window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+}
 
 const toUser = (session: Session): AuthUser => ({ id: session.user.id, email: session.user.email ?? '' });
 
@@ -68,9 +95,13 @@ export function initAuth() {
   if (!SYNC_ENABLED || started) return;
   started = true;
   const auth = supabase().auth;
+  const link = readTeamLink(window.location.search);
+  if (link) useAuth.setState({ status: 'link', link });
   auth.onAuthStateChange((event, session) => {
     // Keep this synchronous: Supabase waits for these callbacks.
     if (event === 'INITIAL_SESSION') return;
+    // Accepting a team link: `acceptTeamLink` decides when the app opens.
+    if (useAuth.getState().status === 'link') return;
     if (event === 'PASSWORD_RECOVERY') {
       useAuth.setState({ status: 'recovery', user: session ? toUser(session) : null, offline: false });
     } else if (event === 'SIGNED_OUT') {
@@ -81,7 +112,8 @@ export function initAuth() {
   });
   void loadSignupSetting();
   void auth.getSession().then(({ data, error }) => {
-    if (useAuth.getState().status === 'recovery') return;
+    const status = useAuth.getState().status;
+    if (status === 'recovery' || status === 'link') return;
     if (data.session) {
       useAuth.setState({ status: 'signedIn', user: toUser(data.session), offline: false });
       return;
@@ -115,9 +147,49 @@ export function authMessage(error: Pick<AuthError, 'message'> & { code?: string;
     case 'email_address_invalid':
       return 'That email address doesn’t look right.';
     case 'email_address_not_authorized':
-      return 'Supabase can’t send email to this address yet (its free email only reaches the project’s team).';
+      return 'Email can’t be sent to this address. Ask your team admin for a new sign-in link instead.';
+    case 'user_banned':
+      return 'This account was taken off the team. Ask your team admin if that’s a mistake.';
   }
   return error.message || 'Something went wrong. Please try again.';
+}
+
+/**
+ * Finishes a link from the team admin: checks the one-time token, saves the
+ * password, then opens the app. Returns an error message, or null on success.
+ */
+export async function acceptTeamLink(password: string): Promise<string | null> {
+  const link = useAuth.getState().link;
+  if (!link) return 'This link is no longer here. Open it again from the message you got.';
+  const auth = supabase().auth;
+  if (!linkSession) {
+    const { data, error } = await auth.verifyOtp({ token_hash: link.token, type: link.kind === 'invite' ? 'invite' : 'recovery' });
+    if (error || !data.session) {
+      if (error && isNetworkError(error)) return authMessage(error);
+      return 'This link has expired or was already used. Ask your team admin for a new one.';
+    }
+    linkSession = data.session;
+  }
+  // The token is used up now; if saving the password fails, the session it gave lets them try again.
+  const saved = await auth.updateUser({ password });
+  if (saved.error) return authMessage(saved.error);
+  const session = linkSession;
+  linkSession = null;
+  forgetTeamLink();
+  useAuth.setState({ status: 'signedIn', user: toUser(session), link: null, offline: false });
+  return null;
+}
+
+/** The session a team link gave, until the password is saved. */
+let linkSession: Session | null = null;
+
+/** Leaves a team link without using it (back to the normal sign-in). */
+export function dismissTeamLink() {
+  forgetTeamLink();
+  useAuth.setState({ link: null, status: 'loading' });
+  void supabase()
+    .auth.getSession()
+    .then(({ data }) => useAuth.setState(data.session ? { status: 'signedIn', user: toUser(data.session) } : { status: 'signedOut', user: null }));
 }
 
 export async function signIn(email: string, password: string): Promise<string | null> {

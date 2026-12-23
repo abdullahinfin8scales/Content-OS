@@ -55,7 +55,7 @@ const quiet = new WeakSet<object>();
  * Use it only for writes that come from the cloud or must stay on this device.
  */
 export function withoutUpload<T>(db: ContentDB, fn: (tx: Transaction) => Promise<T>): Promise<T> {
-  const tables = [...SYNC_TABLE_NAMES, 'texts', 'outbox', 'meta'].map((n) => db.table(n));
+  const tables = [...SYNC_TABLE_NAMES, 'texts', 'outbox', 'meta', 'shares'].map((n) => db.table(n));
   return db.transaction('rw', tables, async (tx) => {
     const idbtrans = (tx as unknown as { idbtrans: object | null }).idbtrans;
     if (!idbtrans) throw new Error('Transaction not started');

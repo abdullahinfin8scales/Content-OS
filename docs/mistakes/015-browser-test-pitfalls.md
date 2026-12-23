@@ -24,6 +24,11 @@ Several Playwright runs failed or passed for the wrong reasons:
 - Several toasts can be open at once: click the Undo inside the toast you mean, not `.first()`.
 - Scroll an element into view before using its `boundingBox()` for mouse or touch actions: below the fold, the pointer lands on nothing and the test "passes" a check that never changed anything. Assert the before and the after, so a check can't pass with nothing happening (2026-11-24).
 - Screenshots taken mid-drag need a short wait too: rows slide for ~150 ms, and a row hidden behind the dragged one looks missing.
+- When you remove or rename a piece of UI, search `scripts/` for it too: `e2e-csp.cjs` still used the overview's first-space form removed in Phase 1, and only failed at the next deploy check (2026-12-18).
+- Clean up test accounts twice, a few seconds apart, and give each run unique names: a step failed while an invite was still being made, its account was created after the cleanup, and the next run picked that leftover "Member M" instead of its own (2026-12-18).
+- A name can match more than you think: an `aside` is also the Details panel, an aria-label "Link" is also the editor's toolbar button. Scope selectors to the region (`[aria-label="Spaces"]`) and the element type (`input[aria-label="Link"]`); menu entries are `menuitem`s, not buttons.
+- Leave a human pause (~60–100 ms) between a click and the next navigation key in the editor: within a few milliseconds of a click ProseMirror hasn't read the new cursor yet. Keys Home and End go to the ends of the *visible* line, so keep test lines short enough not to wrap (2026-12-21).
+- This PC runs low on memory: two full Chromium windows against the dev server crash or fail with `ERR_INSUFFICIENT_RESOURCES`. Use `chromium_headless_shell` and the production build under `netlify-sim` (2026-12-21).
 
 ## Where
 Playwright test scripts

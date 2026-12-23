@@ -1,4 +1,5 @@
 import { EditorContent, useEditor, type Editor } from '@tiptap/react';
+import { yCursorPluginKey } from '@tiptap/y-tiptap';
 import {
   ArchiveRestore,
   ChevronLeft,
@@ -21,6 +22,7 @@ import {
   StickyNote,
   Trash,
 } from 'lucide-react';
+import { useLiveQuery } from 'dexie-react-hooks';
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { MOD } from '../components/sidebar/Sidebar';
 import { nextPostMenu } from '../components/itemMenus';
@@ -30,22 +32,30 @@ import { Button, cx, IconButton } from '../components/ui/Button';
 import { EmptyState } from '../components/ui/EmptyState';
 import { countChars, countWords, emptyDoc, formatDuration, spokenSeconds, toMarkdown, toPlainText } from '../lib/content';
 import { formatDate, formatTime } from '../lib/dates';
-import { IS_PREVIEW } from '../lib/env';
+import { IS_PREVIEW, SYNC_ENABLED } from '../lib/env';
 import { platformInfo } from '../lib/platforms';
 import { SAVE_EVENT } from '../lib/events';
 import { navigate, paths } from '../lib/router';
 import { useMediaQuery } from '../lib/useMediaQuery';
 import { folderChain } from '../lib/tree';
-import type { Doc, ID, RichNode } from '../lib/types';
+import { displayName, type Doc, type ID } from '../lib/types';
+import { colorOf, writingLabel } from '../live/people';
+import { docRoom } from '../live/room';
+import { LiveSession } from '../live/session';
+import { forgetUnsaved, keepUnsaved } from '../live/unsaved';
+import { useAuth } from '../state/auth';
 import { copyToClipboard, downloadFile, duplicateDoc, rememberLocation, safeFileName, trashItem } from '../state/actions';
 import { openMenu, toast, type MenuItem } from '../state/feedback';
-import { repo } from '../state/repo';
+import { db, repo } from '../state/repo';
 import { useSettings } from '../state/settings';
+import { syncSoon } from '../state/sync';
+import { useTeam } from '../state/team';
 import { useUI } from '../state/ui';
 import { threadOf, useWorkspace, type Workspace } from '../state/workspace';
 import { DetailsPanel, type LiveStats } from './DetailsPanel';
-import { buildExtensions } from './extensions';
+import { buildExtensions, docSchema } from './extensions';
 import { LinkPopover } from './LinkPopover';
+import { LivePeople, usePeople } from './LivePeople';
 import { Teleprompter } from './Teleprompter';
 import { Toolbar } from './Toolbar';
 
@@ -72,13 +82,15 @@ export default function DocView({ id }: { id: ID }) {
         <EmptyState
           icon={<Trash size={26} />}
           title="This document is in the Trash"
-          body="Restore it to keep editing."
+          body={ws.canEdit(doc.spaceId) ? 'Restore it to keep editing.' : 'Its space is view only for you, so only its owner can restore it.'}
           action={
             <div className="flex gap-2">
               <Button onClick={() => navigate(paths.trash())}>Open Trash</Button>
-              <Button variant="primary" icon={<ArchiveRestore size={15} />} onClick={() => void repo.restore('doc', doc.id)}>
-                Restore
-              </Button>
+              {ws.canEdit(doc.spaceId) && (
+                <Button variant="primary" icon={<ArchiveRestore size={15} />} onClick={() => void repo.restore('doc', doc.id)}>
+                  Restore
+                </Button>
+              )}
             </div>
           }
         />
@@ -98,22 +110,49 @@ function crumbsFor(ws: Workspace, doc: Doc): Crumb[] {
   ];
 }
 
+/** You, as others in the document see you: your team name and your colour. */
+function useMyself(): { uid: string; name: string; color: string } {
+  const user = useAuth((s) => s.user);
+  const team = useTeam((s) => s.teammates);
+  const localName = useSettings((s) => s.displayName);
+  const uid = user?.id ?? 'local';
+  const mine = team.find((t) => t.id === uid);
+  const name = displayName({ name: mine?.name || localName, email: user?.email });
+  const color = colorOf(uid, team);
+  return useMemo(() => ({ uid, name, color }), [uid, name, color]);
+}
+
 function DocLoader({ doc, ws }: { doc: Doc; ws: Workspace }) {
-  const [initial, setInitial] = useState<RichNode | null>(null);
+  const [session, setSession] = useState<LiveSession | null>(null);
+  const editable = ws.canEdit(doc.spaceId);
+  const me = useMyself();
+  const owner = ws.ownerOf(doc.spaceId);
+  const ownerId = owner === 'me' ? me.uid : owner;
 
   useEffect(() => {
     let alive = true;
-    repo.getContent(doc.id).then((c) => alive && setInitial(c?.json ?? emptyDoc()));
+    let opened: LiveSession | null = null;
+    void repo.getContent(doc.id).then((c) => {
+      if (!alive) return;
+      opened = new LiveSession(docSchema(), c ?? { json: emptyDoc() }, me, editable);
+      if (SYNC_ENABLED && me.uid !== 'local') opened.connect(docRoom(ownerId, doc.id));
+      setSession(opened);
+    });
     return () => {
       alive = false;
+      opened?.destroy();
     };
-  }, [doc.id]);
+    // Name, colour and access are kept up to date below, without reopening the document.
+  }, [doc.id, ownerId, me.uid]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => session?.setMe(me), [session, me]);
+  useEffect(() => session?.setCanEdit(editable), [session, editable]);
 
   useEffect(() => {
-    rememberLocation({ spaceId: doc.spaceId, folderId: doc.folderId });
-  }, [doc.spaceId, doc.folderId]);
+    rememberLocation({ spaceId: doc.spaceId, folderId: doc.folderId }, ws);
+  }, [doc.spaceId, doc.folderId]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (!initial) {
+  if (!session) {
     return (
       <>
         <TopBar crumbs={crumbsFor(ws, doc)} />
@@ -128,7 +167,7 @@ function DocLoader({ doc, ws }: { doc: Doc; ws: Workspace }) {
       </>
     );
   }
-  return <DocEditor doc={doc} ws={ws} initial={initial} />;
+  return <DocEditor key={session.id} doc={doc} ws={ws} session={session} />;
 }
 
 type SaveState = 'saved' | 'saving' | 'unsaved';
@@ -145,11 +184,14 @@ function selectionStats(editor: Editor): Pick<LiveStats, 'selWords' | 'selChars'
   return { selWords: countWords(text), selChars: countChars(text) };
 }
 
-function DocEditor({ doc, ws, initial }: { doc: Doc; ws: Workspace; initial: RichNode }) {
+function DocEditor({ doc, ws, session }: { doc: Doc; ws: Workspace; session: LiveSession }) {
   const detailsOpen = useUI((s) => s.detailsOpen);
   const focusMode = useUI((s) => s.focusMode);
   const setUI = useUI((s) => s.set);
   const wpm = useSettings((s) => s.wpm);
+  // A teammate's space shared with you as view only: read, copy and present, never write.
+  const editable = ws.canEdit(doc.spaceId);
+  const share = ws.shares.get(doc.spaceId);
 
   const [saveState, setSaveState] = useState<SaveState>('saved');
   const [stats, setStats] = useState<LiveStats>({ words: doc.wordCount, chars: doc.charCount, selWords: 0, selChars: 0 });
@@ -164,6 +206,11 @@ function DocEditor({ doc, ws, initial }: { doc: Doc; ws: Workspace; initial: Ric
   const saveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const statsTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const editorRef = useRef<Editor | null>(null);
+  /** Goes up when the document continues on another history: the editor is rebuilt on it. */
+  const [version, setVersion] = useState(0);
+  /** Where the cursor was in the editor being replaced. */
+  const caret = useRef<{ from: number; to: number; focused: boolean } | null>(null);
+  const people = usePeople(session);
 
   const flush = useCallback(async () => {
     clearTimeout(saveTimer.current);
@@ -172,7 +219,8 @@ function DocEditor({ doc, ws, initial }: { doc: Doc; ws: Workspace; initial: Ric
     pending.current = false;
     setSaveState('saving');
     try {
-      await repo.saveContent(docId, editor.getJSON());
+      await repo.saveContent(docId, editor.getJSON(), session.snapshot());
+      if (!pending.current) forgetUnsaved(docId);
       setSaveState(pending.current ? 'unsaved' : 'saved');
     } catch (err) {
       console.error(err);
@@ -180,7 +228,7 @@ function DocEditor({ doc, ws, initial }: { doc: Doc; ws: Workspace; initial: Ric
       setSaveState('unsaved');
       toast('Couldn’t save — your browser storage may be full', { tone: 'error' });
     }
-  }, [docId]);
+  }, [docId, session]);
 
   const openLinkAtSelection = useCallback(() => {
     const editor = editorRef.current;
@@ -206,13 +254,17 @@ function DocEditor({ doc, ws, initial }: { doc: Doc; ws: Workspace; initial: Ric
   };
 
   const extensions = useMemo(
-    () => buildExtensions({ onLink: () => handlers.current.onLink(), onSave: () => handlers.current.onSave() }),
-    [],
+    () =>
+      buildExtensions(
+        { onLink: () => handlers.current.onLink(), onSave: () => handlers.current.onSave() },
+        { live: { ydoc: session.ydoc, awareness: session.awareness, user: session.user } },
+      ),
+    [session, version], // eslint-disable-line react-hooks/exhaustive-deps
   );
 
   const editor = useEditor({
-    extensions,
-    content: initial,
+    extensions, // the text comes from the live document in here
+    editable,
     immediatelyRender: true,
     shouldRerenderOnTransaction: false,
     editorProps: {
@@ -222,10 +274,6 @@ function DocEditor({ doc, ws, initial }: { doc: Doc; ws: Workspace; initial: Ric
       clipboardTextSerializer: (slice) => toPlainText({ type: 'doc', content: slice.content.toJSON() ?? [] }),
     },
     onUpdate: () => {
-      pending.current = true;
-      setSaveState('unsaved');
-      clearTimeout(saveTimer.current);
-      saveTimer.current = setTimeout(() => void flush(), 700);
       if (!statsTimer.current) {
         statsTimer.current = setTimeout(() => {
           statsTimer.current = undefined;
@@ -234,13 +282,87 @@ function DocEditor({ doc, ws, initial }: { doc: Doc; ws: Workspace; initial: Ric
       }
     },
     onSelectionUpdate: ({ editor: e }) => setStats((s) => ({ ...s, ...selectionStats(e) })),
-  });
+  }, [extensions]);
   editorRef.current = editor;
+
+  useEffect(() => {
+    let checkTimer: ReturnType<typeof setTimeout> | undefined;
+    const stop = [
+      session.on('edit', () => {
+        pending.current = true;
+        setSaveState('unsaved');
+        clearTimeout(saveTimer.current);
+        saveTimer.current = setTimeout(() => void flush(), 700);
+      }),
+      // Someone else typed. They save it themselves; if that hasn't arrived a few
+      // seconds after they stop (they closed the page, or went offline), save it here.
+      session.on('remote', () => {
+        clearTimeout(checkTimer);
+        checkTimer = setTimeout(async () => {
+          if (pending.current || !(await repo.canEditDoc(docId)) || session.savedIn(await repo.getContent(docId))) return;
+          pending.current = true;
+          void flush();
+        }, 5000 + Math.random() * 3000);
+      }),
+      session.on('heavy', () => void flush().then(syncSoon)),
+      // A key you just pressed may have moved the cursor on screen a moment before the
+      // editor hears of it; it must know before their change redraws the text, or your
+      // cursor would jump back.
+      session.on('incoming', () => {
+        const e = editorRef.current;
+        if (e && !e.isDestroyed && !e.view.composing) (e.view as unknown as { domObserver: { flush: () => void } }).domObserver.flush();
+      }),
+      session.on('doc', () => {
+        const e = editorRef.current;
+        if (e && !e.isDestroyed) caret.current = { from: e.state.selection.from, to: e.state.selection.to, focused: e.isFocused };
+        setVersion((v) => v + 1);
+      }),
+      session.on('cursors', () => {
+        const e = editorRef.current;
+        if (!e || e.isDestroyed) return;
+        try {
+          e.view.dispatch(e.state.tr.setMeta(yCursorPluginKey, { awarenessUpdated: true }));
+        } catch (err) {
+          if (!(err instanceof RangeError)) throw err; // a cursor in text that hasn't arrived yet; the next move draws it
+        }
+      }),
+      // Their name shows on their cursor while they write, then fades (see `.live-caret-name`).
+      session.on('active', (id) => {
+        for (const el of document.querySelectorAll(`.live-caret[data-person="${id}"]`)) for (const a of el.getAnimations({ subtree: true })) a.currentTime = 0;
+      }),
+    ];
+    return () => {
+      clearTimeout(checkTimer);
+      for (const f of stop) f();
+    };
+  }, [session, docId, flush]);
+
+  // A rebuilt editor gets the cursor of the one it replaced.
+  useEffect(() => {
+    const at = caret.current;
+    if (!editor || !at) return;
+    caret.current = null;
+    const end = editor.state.doc.content.size;
+    editor.commands.setTextSelection({ from: Math.min(at.from, end), to: Math.min(at.to, end) });
+    if (at.focused) editor.view.focus();
+  }, [editor]);
 
   // Accurate counts once the editor has parsed the content.
   useEffect(() => {
     if (editor) setStats((s) => ({ ...s, ...computeStats(editor) }));
   }, [editor]);
+
+  // Access can change while the page is open (the owner switches you to view only).
+  useEffect(() => {
+    if (editor && editor.isEditable !== editable) editor.setEditable(editable, false);
+  }, [editor, editable]);
+
+  // The saved copy changed (another device, or a teammate's save arriving by sync):
+  // merge it in. This also covers anything a live message missed.
+  const stored = useLiveQuery(() => db.contents.get(docId), [docId]);
+  useEffect(() => {
+    if (stored) session.takeStored(stored, pending.current);
+  }, [session, stored]);
 
   // Save on leave, tab hide and explicit ⌘S from anywhere on the page.
   useEffect(() => {
@@ -248,17 +370,22 @@ function DocEditor({ doc, ws, initial }: { doc: Doc; ws: Workspace; initial: Ric
       if (document.visibilityState === 'hidden') void flush();
     };
     const onSave = () => void flush();
+    const onClose = () => {
+      // The page may be gone before the save finishes (see src/live/unsaved.ts).
+      if (pending.current) keepUnsaved(docId, session.snapshot());
+      void flush();
+    };
     document.addEventListener('visibilitychange', onHide);
-    window.addEventListener('pagehide', onSave);
+    window.addEventListener('pagehide', onClose);
     window.addEventListener(SAVE_EVENT, onSave);
     return () => {
       document.removeEventListener('visibilitychange', onHide);
-      window.removeEventListener('pagehide', onSave);
+      window.removeEventListener('pagehide', onClose);
       window.removeEventListener(SAVE_EVENT, onSave);
       clearTimeout(statsTimer.current);
       void flush();
     };
-  }, [flush]);
+  }, [flush, docId, session]);
 
   // Leaving the page always exits focus mode.
   useEffect(() => () => useUI.getState().set({ focusMode: false }), []);
@@ -283,7 +410,7 @@ function DocEditor({ doc, ws, initial }: { doc: Doc; ws: Workspace; initial: Ric
         { label: 'Print / Save as PDF', icon: <Printer size={15} />, onSelect: () => window.print() },
       ];
 
-  const moreMenu = (): MenuItem[] => [
+  const copyItems: MenuItem[] = [
     { label: 'Copy as plain text', icon: <ClipboardCopy size={15} />, onSelect: () => void copyToClipboard(plainText(), 'Copied as plain text — ready to paste') },
     {
       label: 'Copy as Markdown',
@@ -291,6 +418,9 @@ function DocEditor({ doc, ws, initial }: { doc: Doc; ws: Workspace; initial: Ric
       onSelect: () => void copyToClipboard(toMarkdown(editor?.getJSON()), 'Copied as Markdown'),
     },
     ...fileItems,
+  ];
+  const moreMenu = (): MenuItem[] => (!editable ? copyItems : [
+    ...copyItems,
     { type: 'separator' as const },
     {
       label: doc.pinned ? 'Unpin from Home' : 'Pin to Home',
@@ -308,7 +438,7 @@ function DocEditor({ doc, ws, initial }: { doc: Doc; ws: Workspace; initial: Ric
     { label: 'Move to…', icon: <FolderInput size={15} />, onSelect: () => setUI({ moveItem: { kind: 'doc', id: doc.id } }) },
     { type: 'separator' as const },
     { label: 'Delete', icon: <Trash size={15} />, danger: true, onSelect: () => void trashItem('doc', doc.id, ws) },
-  ];
+  ]);
 
   const openPrompter = async () => {
     if (!editor) return;
@@ -330,6 +460,7 @@ function DocEditor({ doc, ws, initial }: { doc: Doc; ws: Workspace; initial: Ric
           crumbs={focusMode ? [] : crumbsFor(ws, doc)}
           actions={
             <>
+              <LivePeople people={people} />
               <IconButton label={focusMode ? 'Exit focus mode' : 'Focus mode'} shortcut={`${MOD} ⇧ F`} active={focusMode} onClick={() => setUI({ focusMode: !focusMode })}>
                 {focusMode ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
               </IconButton>
@@ -350,7 +481,7 @@ function DocEditor({ doc, ws, initial }: { doc: Doc; ws: Workspace; initial: Ric
             </>
           }
         />
-        {editor && <Toolbar editor={editor} subtle={focusMode} onLink={(el) => {
+        {editor && editable && <Toolbar editor={editor} subtle={focusMode} onLink={(el) => {
           const r = el.getBoundingClientRect();
           setLinkAt({ left: r.left, top: r.bottom + 8 });
         }} />}
@@ -359,7 +490,7 @@ function DocEditor({ doc, ws, initial }: { doc: Doc; ws: Workspace; initial: Ric
           className="min-h-0 flex-1 overflow-y-auto canvas-glow print:overflow-visible"
           onMouseDown={(e) => {
             // Clicking the empty canvas below the text puts the caret at the end.
-            if (e.target === e.currentTarget && editor) {
+            if (e.target === e.currentTarget && editor && editable) {
               e.preventDefault();
               editor.commands.focus('end');
             }
@@ -374,13 +505,13 @@ function DocEditor({ doc, ws, initial }: { doc: Doc; ws: Workspace; initial: Ric
           >
             {!focusMode && <ThreadBar doc={doc} ws={ws} />}
             {!focusMode && <MetaChips doc={doc} ws={ws} onOpen={() => setDetails(true)} />}
-            <TitleField doc={doc} editor={editor} />
+            <TitleField doc={doc} editor={editor} readOnly={!editable} session={session} />
             <div className="prose-editor mt-6" data-font={doc.font}>
               {editor && <EditorContent editor={editor} />}
             </div>
           </div>
         </div>
-        <StatusBar stats={stats} wpm={wpm} save={saveState} />
+        <StatusBar stats={stats} wpm={wpm} save={saveState} writing={writingLabel(people.filter((p) => p.writing).map((p) => p.name))} note={share ? (editable ? `Shared by ${share.ownerName}` : `View only · shared by ${share.ownerName}`) : undefined} readOnly={!editable} />
       </div>
 
       {showDetails && (
@@ -418,9 +549,11 @@ function ThreadBar({ doc, ws }: { doc: Doc; ws: Workspace }) {
       <IconButton label="Go to next post" size="sm" disabled={!next} onClick={() => next && navigate(paths.doc(next.id))}>
         <ChevronRight size={15} />
       </IconButton>
-      <Button size="sm" icon={<Plus size={14} />} onClick={(e) => openMenu(e.currentTarget, nextPostMenu(ws, doc), { align: 'end' })}>
-        Add post
-      </Button>
+      {ws.canEdit(doc.spaceId) && (
+        <Button size="sm" icon={<Plus size={14} />} onClick={(e) => openMenu(e.currentTarget, nextPostMenu(ws, doc), { align: 'end' })}>
+          Add post
+        </Button>
+      )}
     </div>
   );
 }
@@ -454,12 +587,12 @@ function MetaChips({ doc, ws, onOpen }: { doc: Doc; ws: Workspace; onOpen: () =>
           #{t}
         </button>
       ))}
-      {doc.kind === 'content' && !doc.platforms.length && !doc.publishDate && (
+      {doc.kind === 'content' && !doc.platforms.length && !doc.publishDate && ws.canEdit(doc.spaceId) && (
         <button onClick={onOpen} className={cx(chip, 'border-dashed')}>
           Add platforms & date
         </button>
       )}
-      {doc.kind === 'content' && !threadOf(ws, doc) && (
+      {doc.kind === 'content' && !threadOf(ws, doc) && ws.canEdit(doc.spaceId) && (
         <button
           onClick={(e) => openMenu(e.currentTarget, nextPostMenu(ws, doc))}
           className={cx(chip, 'border-dashed')}
@@ -502,20 +635,53 @@ function focusBodyFromTitle(editor: Editor, fromEnter: boolean) {
   editor.chain().insertContentAt(0, { type: 'paragraph' }).focus(1).run();
 }
 
-function TitleField({ doc, editor }: { doc: Doc; editor: Editor | null }) {
+/** How long after a keystroke the title still counts as being typed (by you, or live by someone else). */
+const TITLE_SETTLE = 3000;
+
+function TitleField({ doc, editor, readOnly, session }: { doc: Doc; editor: Editor | null; readOnly: boolean; session: LiveSession }) {
   const [value, setValue] = useState(doc.title);
-  const focused = useRef(false);
+  /** When you, or someone else, last typed in the title. */
+  const typedAt = useRef(0);
+  const settle = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const latest = useRef(doc.title);
   const ref = useRef<HTMLTextAreaElement>(null);
   const docId = doc.id;
 
+  /** Shows a title typed elsewhere, keeping the cursor where it was. */
+  const show = useCallback((title: string) => {
+    const el = ref.current;
+    const at = el && document.activeElement === el ? el.selectionStart : null;
+    latest.current = title;
+    setValue(title);
+    if (el && at !== null) requestAnimationFrame(() => el.setSelectionRange(Math.min(at, title.length), Math.min(at, title.length)));
+  }, []);
+
+  // The saved title: shown at once, or once nobody has typed in it for a moment
+  // (the saved one is a little behind what is being typed).
+  const saved = useRef(doc.title);
   useEffect(() => {
-    if (!focused.current) {
-      setValue(doc.title);
-      latest.current = doc.title;
-    }
-  }, [doc.title]);
+    saved.current = doc.title;
+    clearTimeout(settle.current);
+    const apply = () => {
+      if (!timer.current && saved.current !== latest.current.trim()) show(saved.current);
+    };
+    const wait = typedAt.current + TITLE_SETTLE - Date.now();
+    if (wait > 0) settle.current = setTimeout(apply, wait);
+    else apply();
+    return () => clearTimeout(settle.current);
+  }, [doc.title, show]);
+
+  // Someone else is typing the title right now.
+  useEffect(
+    () =>
+      session.on('title', (title) => {
+        if (timer.current) return; // you are typing it too: the last one saved stays
+        typedAt.current = Date.now();
+        show(title);
+      }),
+    [session, show],
+  );
 
   // Auto-grow.
   useEffect(() => {
@@ -527,7 +693,7 @@ function TitleField({ doc, editor }: { doc: Doc; editor: Editor | null }) {
 
   // New, empty docs start with the cursor in the title.
   useEffect(() => {
-    if (!doc.title && ref.current) ref.current.focus();
+    if (!doc.title && !readOnly && ref.current) ref.current.focus();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const commit = useCallback(() => {
@@ -548,24 +714,26 @@ function TitleField({ doc, editor }: { doc: Doc; editor: Editor | null }) {
       ref={ref}
       rows={1}
       value={value}
+      readOnly={readOnly}
       placeholder="Untitled"
       aria-label="Title"
       data-font={doc.font}
       className="doc-title block w-full resize-none overflow-hidden bg-transparent text-fg outline-none placeholder:text-fg-4"
       style={{ minHeight: '1.15em' } as CSSProperties}
-      onFocus={() => (focused.current = true)}
       onBlur={() => {
-        focused.current = false;
         if (timer.current) commit();
       }}
       onChange={(e) => {
         const next = e.target.value.replace(/\n/g, ' ');
         setValue(next);
         latest.current = next;
+        typedAt.current = Date.now();
+        session.sendTitle(next);
         clearTimeout(timer.current);
         timer.current = setTimeout(commit, 400);
       }}
       onKeyDown={(e) => {
+        if (readOnly) return;
         const atEnd = e.currentTarget.selectionStart === e.currentTarget.value.length;
         if (e.key === 'Enter' || (e.key === 'ArrowDown' && atEnd)) {
           e.preventDefault();
@@ -576,16 +744,23 @@ function TitleField({ doc, editor }: { doc: Doc; editor: Editor | null }) {
   );
 }
 
-function StatusBar({ stats, wpm, save }: { stats: LiveStats; wpm: number; save: SaveState }) {
+function StatusBar({ stats, wpm, save, note, writing, readOnly }: { stats: LiveStats; wpm: number; save: SaveState; note?: string; writing: string | null; readOnly?: boolean }) {
   const selected = stats.selChars > 0;
   const words = selected ? stats.selWords : stats.words;
   const label = save === 'saved' ? 'Saved on this device' : save === 'saving' ? 'Saving…' : 'Editing';
   return (
     <div data-print-hide className="flex h-8 shrink-0 items-center gap-3 border-t border-line px-4 text-[11.5px] text-fg-4 tabular-nums">
-      <span className="flex items-center gap-1.5" aria-live="polite">
-        <span className={cx('h-1.5 w-1.5 rounded-full transition-colors', save === 'saved' ? 'bg-[var(--st-posted)]' : 'bg-[var(--st-drafting)]')} />
-        {label}
-      </span>
+      {!readOnly && (
+        <span className="flex items-center gap-1.5" aria-live="polite">
+          <span className={cx('h-1.5 w-1.5 rounded-full transition-colors', save === 'saved' ? 'bg-[var(--st-posted)]' : 'bg-[var(--st-drafting)]')} />
+          {label}
+        </span>
+      )}
+      {writing ? (
+        <span className="truncate text-fg-2">{writing}</span>
+      ) : (
+        note && <span className={cx('truncate', readOnly && 'text-fg-3')}>{note}</span>
+      )}
       <span className="flex-1" />
       {selected && <span className="font-medium text-fg-2">Selection</span>}
       <span>

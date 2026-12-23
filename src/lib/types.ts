@@ -53,6 +53,40 @@ export interface Trashable {
   trashRootId: ID | null;
 }
 
+/* ------------------------------- Team -------------------------------- */
+
+/** What a teammate may do in a space shared with them. */
+export type ShareRole = 'editor' | 'viewer';
+/** Your relation to a space: your own, or shared with you. */
+export type SpaceAccess = 'owner' | ShareRole;
+
+/** A space someone shared with this account (stored on the device, refreshed by sync). */
+export interface Share {
+  spaceId: ID;
+  ownerId: string;
+  /** The owner's name (or email) for the sidebar. */
+  ownerName: string;
+  role: ShareRole;
+}
+
+/** An account on the team (Supabase `profiles`). */
+export interface Teammate {
+  id: string;
+  email: string;
+  name: string;
+  isAdmin: boolean;
+  /** Taken off the team: can't sign in, data kept. */
+  removed: boolean;
+}
+
+/** A teammate's display name: their name, or the part of the email before the @. */
+export function displayName(p: { name?: string | null; email?: string | null } | null | undefined): string {
+  const name = p?.name?.trim();
+  if (name) return name;
+  const email = p?.email?.trim() ?? '';
+  return email ? email.split('@')[0] : 'Someone';
+}
+
 export interface Space extends Trashable {
   id: ID;
   name: string;
@@ -114,6 +148,16 @@ export interface Doc extends Trashable {
 export interface DocContent {
   id: ID;
   json: RichNode;
+  /** The same text with its edit history, so edits made in two places can be merged (see src/live). Missing on documents not edited since live editing arrived. */
+  live?: DocLive;
+}
+
+/** A document's mergeable form (a Yjs document). */
+export interface DocLive {
+  /** Which history this is: only two copies with the same `sid` can be merged. */
+  sid: string;
+  /** The Yjs state, base64. */
+  y: string;
 }
 
 /** Plain text per doc, used for full-text search. */

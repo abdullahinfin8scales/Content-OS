@@ -1,6 +1,7 @@
 import {
   BookOpen,
   CalendarDays,
+  ChartNoAxesColumn,
   Ellipsis,
   FileText,
   Folder as FolderIcon,
@@ -20,6 +21,7 @@ import {
   Sun,
   Target,
   Trash,
+  Users,
 } from 'lucide-react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useMemo } from 'react';
@@ -36,6 +38,7 @@ import { openMenu } from '../../state/feedback';
 import { focusDay, usePersonalLists, useToday } from '../../state/personal';
 import { db, repo } from '../../state/repo';
 import { resolveTheme, useSettings } from '../../state/settings';
+import { useTeam } from '../../state/team';
 import { isExpanded, useUI } from '../../state/ui';
 import { useWorkspace, type Workspace } from '../../state/workspace';
 import { SyncStatus } from '../SyncStatus';
@@ -203,6 +206,7 @@ export function Sidebar() {
           <>
             <nav className="space-y-px px-3 pb-2" aria-label="Content OS">
               <NavItem href={paths.content()} icon={House} label="Overview" active={route.name === 'content'} />
+              <NavItem href={paths.posts()} icon={ChartNoAxesColumn} label="Posts" active={route.name === 'posts' || route.name === 'post'} />
               <NavItem href={paths.pipeline()} icon={SquareKanban} label="Pipeline" active={route.name === 'pipeline'} count={counts.pipeline} />
               <NavItem href={paths.calendar()} icon={CalendarDays} label="Calendar" active={route.name === 'calendar'} />
             </nav>
@@ -214,17 +218,31 @@ export function Sidebar() {
                 <Plus size={14} />
               </IconButton>
             </div>
-            <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-4" role="tree" aria-label="Spaces">
-              {ws.spaces.length === 0 ? (
-                <button
-                  onClick={() => set({ spaceDialog: {} })}
-                  className="mt-1 flex w-full flex-col items-start gap-1 rounded-xl border border-dashed border-line-strong p-3.5 text-left transition-colors hover:bg-hover"
-                >
-                  <span className="text-[13px] font-medium text-fg">Create your first space</span>
-                  <span className="text-[12px] leading-snug text-fg-3">A space holds folders and documents — one per brand, client or channel.</span>
-                </button>
-              ) : (
-                ws.spaces.map((space) => <SpaceNode key={space.id} space={space} ws={ws} active={active} />)
+            <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-4">
+              <div role="tree" aria-label="Spaces">
+                {ws.ownSpaces.length === 0 ? (
+                  <button
+                    onClick={() => set({ spaceDialog: {} })}
+                    className="mt-1 flex w-full flex-col items-start gap-1 rounded-xl border border-dashed border-line-strong p-3.5 text-left transition-colors hover:bg-hover"
+                  >
+                    <span className="text-[13px] font-medium text-fg">Create your first space</span>
+                    <span className="text-[12px] leading-snug text-fg-3">A space holds folders and documents — one per brand, client or channel.</span>
+                  </button>
+                ) : (
+                  ws.ownSpaces.map((space) => <SpaceNode key={space.id} space={space} ws={ws} active={active} />)
+                )}
+              </div>
+              {ws.sharedSpaces.length > 0 && (
+                <>
+                  <div className="pt-4 pb-1.5 pl-2">
+                    <span className="label-display">Shared with me</span>
+                  </div>
+                  <div role="tree" aria-label="Shared with me">
+                    {ws.sharedSpaces.map((space) => (
+                      <SpaceNode key={space.id} space={space} ws={ws} active={active} />
+                    ))}
+                  </div>
+                </>
               )}
             </div>
           </>
@@ -328,15 +346,22 @@ function NavItem({
 
 type Active = { docId?: ID; folderId?: ID; spaceId?: ID };
 
-function dropInto(ws: Workspace, spaceId: ID, folderId: ID | null, onLinger?: () => void): DropSpec {
+/**
+ * A drop target. View-only spaces never take drops, and nothing moves between
+ * your spaces and a teammate's (mistake 016: every destination is checked).
+ */
+function dropInto(ws: Workspace, spaceId: ID, folderId: ID | null, onLinger?: () => void): DropSpec | undefined {
+  if (!ws.canEdit(spaceId)) return undefined;
+  const owner = ws.ownerOf(spaceId);
   return {
     accepts: (item: DragItem) => {
       if (item.kind === 'doc') {
         const doc = ws.docById.get(item.id);
-        return !!doc && !(doc.spaceId === spaceId && doc.folderId === folderId);
+        if (!doc || ws.ownerOf(doc.spaceId) !== owner || !ws.canEdit(doc.spaceId)) return false;
+        return !(doc.spaceId === spaceId && doc.folderId === folderId);
       }
       const folder = ws.folderById.get(item.id);
-      if (!folder) return false;
+      if (!folder || ws.ownerOf(folder.spaceId) !== owner || !ws.canEdit(folder.spaceId)) return false;
       if (folderId && ws.folderById.get(folderId)?.kind === 'thread') return false;
       if (folder.spaceId === spaceId && folder.parentId === folderId) return false;
       return canNestFolder(ws.folders, item.id, folderId);
@@ -371,6 +396,9 @@ function SpaceNode({ space, ws, active }: { space: Space; ws: Workspace; active:
   const key = containerKey(space.id, null);
   const folders = ws.foldersIn.get(key) ?? [];
   const docs = ws.docsIn.get(key) ?? [];
+  const share = ws.shares.get(space.id);
+  const editable = ws.canEdit(space.id);
+  const sharedOut = useTeam((s) => s.outgoing.filter((o) => o.spaceId === space.id).length);
 
   return (
     <div role="treeitem" aria-expanded={expanded} className="mt-0.5">
@@ -387,9 +415,21 @@ function SpaceNode({ space, ws, active }: { space: Space; ws: Workspace; active:
         onContextMenu={(e) => openMenu(e, spaceMenu(ws, space))}
         actions={
           <RowActions
-            onAdd={(el) => openMenu(el, newItemsMenu(ws, space.id, null))}
+            onAdd={editable ? (el) => openMenu(el, newItemsMenu(ws, space.id, null)) : undefined}
             onMore={(el) => openMenu(el, spaceMenu(ws, space))}
           />
+        }
+        trailing={
+          share ? (
+            <span className="max-w-[84px] truncate text-[11px] text-fg-4" title={`Shared by ${share.ownerName}${editable ? '' : ' · view only'}`}>
+              {share.ownerName}
+              {!editable && ' · view'}
+            </span>
+          ) : sharedOut ? (
+            <span className="text-fg-4" title={`Shared with ${sharedOut} ${sharedOut === 1 ? 'person' : 'people'}`} aria-label="Shared">
+              <Users size={12} />
+            </span>
+          ) : undefined
         }
         drop={dropInto(ws, space.id, null, () => setExpanded(space.id, true))}
         renaming={renaming}
@@ -404,13 +444,16 @@ function SpaceNode({ space, ws, active }: { space: Space; ws: Workspace; active:
             <FolderNode key={f.id} folder={f} ws={ws} depth={1} active={active} />
           ))}
           <DocList docs={docs} ws={ws} depth={1} active={active} moreHref={paths.space(space.id)} />
-          {folders.length === 0 && docs.length === 0 && (
+          {folders.length === 0 && docs.length === 0 && editable && (
             <button
               onClick={() => openNewDocDialog({ spaceId: space.id, folderId: null })}
               className="flex h-7 w-full items-center gap-2 rounded-lg pl-[30px] text-[12.5px] text-fg-4 hover:bg-hover hover:text-fg-2"
             >
               <Plus size={13} /> Add a document
             </button>
+          )}
+          {folders.length === 0 && docs.length === 0 && !editable && (
+            <div className="flex h-7 items-center pl-[30px] text-[12px] text-fg-4">Empty</div>
           )}
         </div>
       )}
@@ -426,6 +469,7 @@ function FolderNode({ folder, ws, depth, active }: { folder: Folder; ws: Workspa
   const docs = ws.docsIn.get(folder.id) ?? [];
   const isThread = folder.kind === 'thread';
   const Icon = isThread ? Spool : expanded ? FolderOpen : FolderIcon;
+  const editable = ws.canEdit(folder.spaceId);
 
   return (
     <div role="treeitem" aria-expanded={expanded}>
@@ -442,13 +486,13 @@ function FolderNode({ folder, ws, depth, active }: { folder: Folder; ws: Workspa
         onContextMenu={(e) => openMenu(e, folderMenu(ws, folder))}
         actions={
           <RowActions
-            onAdd={isThread ? () => void appendPost(folder.id, ws) : (el) => openMenu(el, newItemsMenu(ws, folder.spaceId, folder.id))}
+            onAdd={!editable ? undefined : isThread ? () => void appendPost(folder.id, ws) : (el) => openMenu(el, newItemsMenu(ws, folder.spaceId, folder.id))}
             addLabel={isThread ? 'Add post' : 'Add'}
             onMore={(el) => openMenu(el, folderMenu(ws, folder))}
           />
         }
         trailing={docs.length || undefined}
-        drag={{ kind: 'folder', id: folder.id }}
+        drag={editable ? { kind: 'folder', id: folder.id } : undefined}
         drop={dropInto(ws, folder.spaceId, folder.id, () => setExpanded(folder.id, true))}
         renaming={renaming}
         onRename={(value) => {
@@ -536,7 +580,7 @@ function DocNode({ doc, ws, depth, active, number }: { doc: Doc; ws: Workspace; 
         onContextMenu={(e) => openMenu(e, docMenu(ws, doc, { inSidebar: true }))}
         actions={<RowActions onMore={(el) => openMenu(el, docMenu(ws, doc, { inSidebar: true }))} />}
         trailing={doc.kind === 'content' ? <StatusDot status={doc.status} className="mr-1 h-1.5! w-1.5!" /> : undefined}
-        drag={{ kind: 'doc', id: doc.id }}
+        drag={ws.canEdit(doc.spaceId) ? { kind: 'doc', id: doc.id } : undefined}
         renaming={renaming}
         onRename={(value) => {
           set({ renamingId: null });

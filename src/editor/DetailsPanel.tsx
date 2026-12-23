@@ -1,4 +1,4 @@
-import { ArrowUpRight, ChevronDown, FolderInput, Pin, PinOff, Plus, X } from 'lucide-react';
+import { ArrowUpRight, ChartNoAxesColumn, ChevronDown, FolderInput, Pin, PinOff, Plus, X } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { locationLabel } from '../components/docs/DocItems';
 import { PlatformIcon, StatusDot } from '../components/ui/Badges';
@@ -7,8 +7,12 @@ import { formatDuration, spokenSeconds } from '../lib/content';
 import { formatRelative, todayISO } from '../lib/dates';
 import { METRIC_LABELS, STATUS_META } from '../lib/meta';
 import { canonicalPlatforms, platformInfo } from '../lib/platforms';
+import { paths } from '../lib/router';
 import { METRIC_KEYS, STATUSES, type Doc, type DocFont, type DocPatch, type MetricKey } from '../lib/types';
+import { compactNumber, engagementRate, instagramShortcode, percentLabel } from '../metrics/numbers';
+import type { IgPost } from '../metrics/types';
 import { openMenu } from '../state/feedback';
+import { postForDoc, useMetrics } from '../state/metrics';
 import { repo } from '../state/repo';
 import { useSettings } from '../state/settings';
 import { useUI } from '../state/ui';
@@ -67,6 +71,12 @@ export function DetailsPanel({ doc, ws, stats, onClose }: { doc: Doc; ws: Worksp
   const limited = platforms.map((p) => platformInfo(ws.platforms, p)).filter((p) => p.limit !== null);
   // The offered platforms, plus any retired or custom one this post already carries, so it can be taken off.
   const platformChoices = [...ws.platforms.list, ...platforms.filter((id) => !ws.platforms.list.some((p) => p.id === id)).map((id) => platformInfo(ws.platforms, id))];
+  // The Instagram post this document's link points to, if its numbers are tracked.
+  const posts = useMetrics((s) => s.posts);
+  const board = useMetrics((s) => s.board);
+  const post = isContent ? postForDoc(doc, posts, ws) : null;
+  // An Instagram link that isn't one of the tracked posts (only said once those have been fetched).
+  const foreign = !post && isContent && board?.status === 'connected' && !!board.lastSyncedAt && !!instagramShortcode(doc.postUrl);
 
   return (
     <aside
@@ -80,7 +90,13 @@ export function DetailsPanel({ doc, ws, stats, onClose }: { doc: Doc; ws: Worksp
           <X size={15} />
         </IconButton>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      {/* View-only (a teammate's space): every control inside is disabled at once. */}
+      <fieldset disabled={!ws.canEdit(doc.spaceId)} className="m-0 min-h-0 min-w-0 flex-1 overflow-y-auto border-0 p-0">
+        {!ws.canEdit(doc.spaceId) && (
+          <p className="mx-5 mt-4 rounded-lg border border-line px-3 py-2 text-[12px] leading-relaxed text-fg-3">
+            View only: {ws.shares.get(doc.spaceId)?.ownerName ?? 'the owner'} shared this space with you to read.
+          </p>
+        )}
         <Section label="Type">
           <Segmented
             value={doc.kind}
@@ -169,6 +185,11 @@ export function DetailsPanel({ doc, ws, stats, onClose }: { doc: Doc; ws: Worksp
 
             <Section label="Post link">
               <UrlField value={doc.postUrl} onCommit={(postUrl) => update({ postUrl })} />
+              {foreign && (
+                <p className="mt-2 text-[12px] leading-relaxed text-fg-4">
+                  No numbers for this one: only posts from {board.username ? `@${board.username}` : 'the connected account'} can be read. A new post shows up within an hour.
+                </p>
+              )}
             </Section>
           </>
         )}
@@ -177,8 +198,11 @@ export function DetailsPanel({ doc, ws, stats, onClose }: { doc: Doc; ws: Worksp
           <TagEditor tags={doc.tags} suggestions={ws.allTags} onChange={(tags) => update({ tags })} />
         </Section>
 
-        {isContent && (doc.status === 'posted' || Object.keys(doc.metrics).length > 0) && (
-          <Section label="Performance" aside={<Engagement doc={doc} />}>
+        {post && <LivePerformance post={post} />}
+
+        {/* Typed in by hand. Next to Instagram's own numbers, only when the document also went out elsewhere or already has some. */}
+        {isContent && (Object.keys(doc.metrics).length > 0 || (post ? platforms.some((p) => p !== 'instagram') : doc.status === 'posted')) && (
+          <Section label={post ? 'Typed in by hand' : 'Performance'} aside={<Engagement doc={doc} />}>
             <div className="grid grid-cols-2 gap-2">
               {METRIC_KEYS.map((k) => (
                 <MetricField key={k} metric={k} value={doc.metrics[k]} onCommit={(v) => update({ metrics: withMetric(doc.metrics, k, v) })} />
@@ -260,7 +284,7 @@ export function DetailsPanel({ doc, ws, stats, onClose }: { doc: Doc; ws: Worksp
             {doc.pinned ? 'Unpin from Home' : 'Pin to Home'}
           </Button>
         </Section>
-      </div>
+      </fieldset>
     </aside>
   );
 }
@@ -287,6 +311,36 @@ function Stat({ value, label }: { value: string; label: string }) {
       <div className="text-[15px] font-semibold text-fg tabular-nums">{value}</div>
       <div className="text-[11px] text-fg-4">{label}</div>
     </div>
+  );
+}
+
+/** Instagram's own numbers for the linked post. The link is an <a>, so it also works for people who can only view. */
+function LivePerformance({ post }: { post: IgPost }) {
+  return (
+    <Section
+      label="Performance"
+      aside={
+        <a href={paths.post(post.id)} className="inline-flex items-center gap-1 text-[12px] font-medium text-fg underline-offset-2 hover:underline">
+          <ChartNoAxesColumn size={13} /> Analytics
+        </a>
+      }
+    >
+      <div className="grid grid-cols-3 gap-2">
+        <Stat value={compactNumber(post.views)} label="Views" />
+        <Stat value={percentLabel(engagementRate(post))} label="Engagement" />
+        <Stat value={compactNumber(post.likes)} label="Likes" />
+        <Stat value={compactNumber(post.comments)} label="Comments" />
+        <Stat value={compactNumber(post.shares)} label="Shares" />
+        <Stat value={compactNumber(post.saves)} label="Saves" />
+      </div>
+      <p className="mt-2 text-[11.5px] leading-relaxed text-fg-4">
+        {post.gone
+          ? 'No longer on Instagram. These are its last numbers.'
+          : post.statsAt
+            ? `From Instagram · updated ${formatRelative(post.statsAt)}`
+            : 'From Instagram · the first numbers are on their way'}
+      </p>
+    </Section>
   );
 }
 

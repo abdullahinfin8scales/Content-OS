@@ -10,7 +10,10 @@
    #fff with #000 text. Every surface is the same colour; depth comes from 1px
    hairlines, never from lighter or darker panels. Only small hints (dates,
    placeholders, counts) use the two greys, --fg-3 and --fg-4. Colour is
-   reserved for meaning (status, platform, space).
+   reserved for meaning (status, platform, space), and for the charts: --viz-1 to
+   --viz-5, purple and blue first, as the user asked. Only marks wear them (bars,
+   lines, dots), never text. Always in this order: neighbours were measured to stay
+   apart on black and on white, also for colour-blind people.
 
    Dark-first: dark values on bare :root; light when the OS prefers it (unless
    dark was chosen explicitly) or when light is chosen. */
@@ -57,6 +60,12 @@
   --sp-amber: #fbbf24;
   --sp-orange: #fb923c;
   --sp-rose: #fb7185;
+
+  --viz-1: #8b5cf6; /* purple */
+  --viz-2: #45a0fb; /* blue */
+  --viz-3: #fe4ca2; /* pink */
+  --viz-4: #199eaa; /* teal */
+  --viz-5: #d28e05; /* amber */
 }
 
 @media (prefers-color-scheme: light) {
@@ -102,6 +111,12 @@
     --sp-amber: #d97706;
     --sp-orange: #ea580c;
     --sp-rose: #e11d48;
+
+    --viz-1: #6d28d9;
+    --viz-2: #2b88f0;
+    --viz-3: #c0156f;
+    --viz-4: #199eaa;
+    --viz-5: #c77700;
   }
 }
 
@@ -147,6 +162,12 @@
   --sp-amber: #d97706;
   --sp-orange: #ea580c;
   --sp-rose: #e11d48;
+
+  --viz-1: #6d28d9;
+  --viz-2: #2b88f0;
+  --viz-3: #c0156f;
+  --viz-4: #199eaa;
+  --viz-5: #c77700;
 }
 
 @theme inline {
@@ -169,6 +190,11 @@
   --color-pri-important: var(--pri-important);
   --color-pri-needed: var(--pri-needed);
   --color-pri-low: var(--pri-low);
+  --color-viz-1: var(--viz-1);
+  --color-viz-2: var(--viz-2);
+  --color-viz-3: var(--viz-3);
+  --color-viz-4: var(--viz-4);
+  --color-viz-5: var(--viz-5);
 
   /* Geist: the soft geometric sans of the user's references (Kendo, Vercel). */
   --font-sans: 'Geist Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
@@ -715,5 +741,101 @@
   [data-print-scroll] {
     height: auto !important;
     overflow: visible !important;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Live documents: who is here, and where they are writing             */
+/* ------------------------------------------------------------------ */
+
+/* Each person has one colour (src/live/people.ts), for their badge, cursor and
+   selection. `--who` comes from the editor extension. */
+.live-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  min-width: 24px;
+  border-radius: 999px;
+  padding: 0 4px;
+  color: #fff;
+  font-size: 10px;
+  font-weight: 560;
+  line-height: 1;
+  box-shadow: 0 0 0 2px var(--canvas);
+}
+.live-badge.bg-canvas {
+  color: var(--fg);
+  box-shadow:
+    0 0 0 1px var(--line-strong) inset,
+    0 0 0 2px var(--canvas);
+}
+.live-badge[data-writing] {
+  animation: live-writing 1.2s ease-in-out infinite;
+}
+@keyframes live-writing {
+  50% {
+    transform: translateY(-2px);
+  }
+}
+
+.live-selection {
+  background-color: color-mix(in srgb, var(--who) 30%, transparent);
+}
+.live-caret {
+  position: relative;
+  margin: 0 -1px;
+  border-left: 2px solid var(--who);
+  pointer-events: none;
+  /* Your own cursor must never land inside someone else's. */
+  user-select: none;
+}
+/* A small tab stays on top of the cursor; the name opens from it while they write. */
+.live-caret::before {
+  content: '';
+  position: absolute;
+  top: -3px;
+  left: -4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 2px;
+  background: var(--who);
+}
+.live-caret-name {
+  position: absolute;
+  bottom: 100%;
+  left: -2px;
+  z-index: 5;
+  margin-bottom: 1px;
+  border-radius: 5px 5px 5px 0;
+  background: var(--who);
+  padding: 2px 6px;
+  color: #fff;
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-style: normal;
+  font-weight: 500;
+  line-height: 1.3;
+  letter-spacing: 0;
+  text-decoration: none;
+  white-space: nowrap;
+  opacity: 0;
+  animation: live-name 2.6s linear;
+}
+@keyframes live-name {
+  0%,
+  85% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+@media print {
+  .live-caret {
+    display: none;
+  }
+  .live-selection {
+    background: none;
   }
 }

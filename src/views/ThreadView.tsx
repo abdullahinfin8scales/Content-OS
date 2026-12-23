@@ -24,8 +24,9 @@ export function ThreadView({ thread, space }: { thread: Folder; space: Space }) 
 
   // New documents from elsewhere go next to the thread, not into it.
   useEffect(() => {
-    rememberLocation({ spaceId: thread.spaceId, folderId: thread.parentId });
-  }, [thread.spaceId, thread.parentId]);
+    rememberLocation({ spaceId: thread.spaceId, folderId: thread.parentId }, ws);
+  }, [thread.spaceId, thread.parentId]); // eslint-disable-line react-hooks/exhaustive-deps
+  const editable = ws.canEdit(thread.spaceId);
 
   const crumbs: Crumb[] = [
     { label: space.name, href: paths.space(space.id), icon: <SpaceGlyph space={space} size="sm" /> },
@@ -60,9 +61,11 @@ export function ThreadView({ thread, space }: { thread: Folder; space: Space }) 
                 <Button icon={<ClipboardCopy size={15} />} onClick={() => void copyThread(thread.id, ws)}>
                   Copy whole thread
                 </Button>
-                <Button variant="primary" icon={<Plus size={15} />} onClick={() => void appendPost(thread.id, ws)}>
-                  Add post
-                </Button>
+                {editable && (
+                  <Button variant="primary" icon={<Plus size={15} />} onClick={() => void appendPost(thread.id, ws)}>
+                    Add post
+                  </Button>
+                )}
               </>
             }
           />
@@ -121,15 +124,19 @@ function ThreadPost({ doc, index, total, text, ws }: { doc: Doc; index: number; 
               : `${doc.charCount.toLocaleString()} characters`}
           </span>
           <span className="flex-1" />
-          <IconButton label="Move up" size="xs" disabled={index === 0} onClick={() => void repo.movePost(doc.id, -1)}>
-            <ArrowUp size={14} />
-          </IconButton>
-          <IconButton label="Move down" size="xs" disabled={index === total - 1} onClick={() => void repo.movePost(doc.id, 1)}>
-            <ArrowDown size={14} />
-          </IconButton>
-          <IconButton label="Add a post after this" size="xs" onClick={() => void addNextPost(doc.id, ws)}>
-            <Plus size={14} />
-          </IconButton>
+          {ws.canEdit(doc.spaceId) && (
+            <>
+              <IconButton label="Move up" size="xs" disabled={index === 0} onClick={() => void repo.movePost(doc.id, -1)}>
+                <ArrowUp size={14} />
+              </IconButton>
+              <IconButton label="Move down" size="xs" disabled={index === total - 1} onClick={() => void repo.movePost(doc.id, 1)}>
+                <ArrowDown size={14} />
+              </IconButton>
+              <IconButton label="Add a post after this" size="xs" onClick={() => void addNextPost(doc.id, ws)}>
+                <Plus size={14} />
+              </IconButton>
+            </>
+          )}
           <IconButton label="More" size="xs" onClick={(e) => openMenu(e.currentTarget, docMenu(ws, doc), { align: 'end' })}>
             <Ellipsis size={14} />
           </IconButton>
