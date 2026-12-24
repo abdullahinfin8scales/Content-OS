@@ -29,6 +29,7 @@ Several Playwright runs failed or passed for the wrong reasons:
 - A name can match more than you think: an `aside` is also the Details panel, an aria-label "Link" is also the editor's toolbar button. Scope selectors to the region (`[aria-label="Spaces"]`) and the element type (`input[aria-label="Link"]`); menu entries are `menuitem`s, not buttons.
 - Leave a human pause (~60–100 ms) between a click and the next navigation key in the editor: within a few milliseconds of a click ProseMirror hasn't read the new cursor yet. Keys Home and End go to the ends of the *visible* line, so keep test lines short enough not to wrap (2026-12-21).
 - This PC runs low on memory: two full Chromium windows against the dev server crash or fail with `ERR_INSUFFICIENT_RESOURCES`. Use `chromium_headless_shell` and the production build under `netlify-sim` (2026-12-21).
+- A step that waits for "a" row must name the one it means. `e2e-live.cjs` waited for any "large part deleted" version and opened an earlier one; it passed twice, then failed on the public site. Wait for the row with the text you expect, and record what the database held when a step fails before calling it flaky (2026-12-24).
 
 ## Where
 Playwright test scripts

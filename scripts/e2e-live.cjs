@@ -273,6 +273,8 @@ async function main() {
     const image = await sees(b, async (p) => (await body(p).locator('img[src^="data:image/png"]').count()) === 1);
     check('An image reaches the other screen', image !== null, { ms: image });
     await a.keyboard.press('Control+End');
+    // The new image is selected until the browser has moved the cursor: typed in the same instant, the text would replace it.
+    await sleep(150);
     await a.keyboard.type('after the image');
     const afterImage = await seesText(b, 'after the image');
     check('…and typing after it is live again', afterImage !== null && afterImage < 2500, { ms: afterImage });
@@ -308,7 +310,7 @@ async function main() {
     const broken = await sees(a, async (p) => (await read(p)) === 'oops');
     check('Bob’s mistake shows on Ann’s screen', broken !== null, { ms: broken });
     // Kept by the database once Bob's save arrives (a big deletion, so at once).
-    for (let i = 0; i < 40 && !(await sql(`select count(*)::int as n from public.doc_versions where owner_id = '${A.id}' and doc_id = '${docId}' and why = 'loss'`)[0].n); i++) await sleep(500);
+    for (let i = 0; i < 40 && !(await sql(`select count(*)::int as n from public.doc_versions where owner_id = '${A.id}' and doc_id = '${docId}' and why = 'loss' and json::text like '%after the image%'`)[0].n); i++) await sleep(500);
     await a.getByRole('button', { name: 'More', exact: true }).click();
     await a.getByRole('menuitem', { name: 'Version history' }).click();
     const versions = a.getByRole('dialog');
