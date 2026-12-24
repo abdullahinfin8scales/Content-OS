@@ -1,5 +1,5 @@
 import { EditorContent, useEditor, type Editor } from '@tiptap/react';
-import { yCursorPluginKey } from '@tiptap/y-tiptap';
+import { yCursorPluginKey, yUndoPluginKey } from '@tiptap/y-tiptap';
 import {
   ArchiveRestore,
   ChevronLeft,
@@ -10,6 +10,7 @@ import {
   FileDown,
   FileText,
   FolderInput,
+  History,
   Maximize2,
   Minimize2,
   PanelRight,
@@ -39,18 +40,21 @@ import { navigate, paths } from '../lib/router';
 import { useMediaQuery } from '../lib/useMediaQuery';
 import { folderChain } from '../lib/tree';
 import { displayName, type Doc, type ID } from '../lib/types';
+import { dayLabel, timeLabel, type DocVersion, type VersionText } from '../lib/versions';
 import { colorOf, writingLabel } from '../live/people';
 import { docRoom } from '../live/room';
 import { LiveSession } from '../live/session';
 import { forgetUnsaved, keepUnsaved } from '../live/unsaved';
+import { parse } from '../live/ydoc';
 import { useAuth } from '../state/auth';
 import { copyToClipboard, downloadFile, duplicateDoc, rememberLocation, safeFileName, trashItem } from '../state/actions';
 import { openMenu, toast, type MenuItem } from '../state/feedback';
 import { db, repo } from '../state/repo';
 import { useSettings } from '../state/settings';
-import { syncSoon } from '../state/sync';
+import { syncSoon, uploaded } from '../state/sync';
 import { useTeam } from '../state/team';
 import { useUI } from '../state/ui';
+import { keepVersion } from '../state/versions';
 import { threadOf, useWorkspace, type Workspace } from '../state/workspace';
 import { DetailsPanel, type LiveStats } from './DetailsPanel';
 import { buildExtensions, docSchema } from './extensions';
@@ -58,6 +62,7 @@ import { LinkPopover } from './LinkPopover';
 import { LivePeople, usePeople } from './LivePeople';
 import { Teleprompter } from './Teleprompter';
 import { Toolbar } from './Toolbar';
+import { VersionHistory } from './VersionHistory';
 
 export default function DocView({ id }: { id: ID }) {
   const ws = useWorkspace();
@@ -200,6 +205,12 @@ function DocEditor({ doc, ws, session }: { doc: Doc; ws: Workspace; session: Liv
   // Wide screens dock the panel (remembered); narrow screens overlay it on demand.
   const wide = useMediaQuery('(min-width: 1280px)');
   const [overlayDetails, setOverlayDetails] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const userId = useAuth((s) => s.user?.id);
+  const owner = ws.ownerOf(doc.spaceId);
+  const ownerId = owner === 'me' ? userId : owner;
+  // The database keeps the versions, for whoever can edit the document.
+  const hasHistory = SYNC_ENABLED && !!userId && !!ownerId && editable;
 
   const docId = doc.id;
   const pending = useRef(false);
@@ -390,6 +401,40 @@ function DocEditor({ doc, ws, session }: { doc: Doc; ws: Workspace; session: Liv
   // Leaving the page always exits focus mode.
   useEffect(() => () => useUI.getState().set({ focusMode: false }), []);
 
+  const title = useRef(doc.title);
+  title.current = doc.title;
+  const now = (): VersionText => ({ title: title.current, json: editorRef.current!.getJSON() });
+
+  /** Puts a text and title in place of the ones here, as an ordinary edit: it is saved, and reaches everyone in the document. */
+  const putBack = (v: VersionText): boolean => {
+    const e = editorRef.current;
+    if (!e || e.isDestroyed) return false;
+    yUndoPluginKey.getState(e.state)?.undoManager.stopCapturing(); // Ctrl+Z takes back this alone, not the typing before it
+    e.commands.setContent(parse(docSchema(), v.json).toJSON());
+    if (v.title !== title.current) {
+      session.sendTitle(v.title);
+      void repo.updateDoc(docId, { title: v.title });
+    }
+    return true;
+  };
+
+  const restoreVersion = async (v: VersionText, from: DocVersion) => {
+    // First what is on this screen now, teammates' last words included, becomes a version of its own.
+    pending.current = true;
+    await flush();
+    if (pending.current || !(await uploaded([`doc:${docId}`, `content:${docId}`]))) {
+      throw new Error('Nothing was changed: what you have now couldn’t be saved to the cloud first. Check the connection and try again.');
+    }
+    await keepVersion(ownerId!, docId);
+    const before = now();
+    putBack(v);
+    await flush();
+    toast(`Restored the version from ${dayLabel(from.editedAt).replace(/^(Today|Yesterday)$/, (d) => d.toLowerCase())}, ${timeLabel(from.editedAt)}`, {
+      tone: 'success',
+      action: { label: 'Undo', run: () => void (putBack(before) || toast('Open the document again: what you had is the newest one in its version history')) },
+    });
+  };
+
   const plainText = () => (editor ? toPlainText(editor.getJSON()) : '');
 
   // Downloads and printing are blocked inside the claude.ai preview frame.
@@ -436,6 +481,7 @@ function DocEditor({ doc, ws, session }: { doc: Doc; ws: Workspace; session: Liv
       },
     },
     { label: 'Move to…', icon: <FolderInput size={15} />, onSelect: () => setUI({ moveItem: { kind: 'doc', id: doc.id } }) },
+    ...(hasHistory ? [{ label: 'Version history', icon: <History size={15} />, onSelect: () => setHistoryOpen(true) }] : []),
     { type: 'separator' as const },
     { label: 'Delete', icon: <Trash size={15} />, danger: true, onSelect: () => void trashItem('doc', doc.id, ws) },
   ]);
@@ -519,6 +565,9 @@ function DocEditor({ doc, ws, session }: { doc: Doc; ws: Workspace; session: Liv
           <div className="fixed inset-0 z-20 bg-black/40 xl:hidden" data-print-hide onClick={() => setDetails(false)} />
           <DetailsPanel doc={doc} ws={ws} stats={stats} onClose={() => setDetails(false)} />
         </>
+      )}
+      {historyOpen && hasHistory && editor && (
+        <VersionHistory doc={doc} ownerId={ownerId} me={userId} current={now} onRestore={restoreVersion} onClose={() => setHistoryOpen(false)} />
       )}
       {linkAt && editor && <LinkPopover editor={editor} at={linkAt} onClose={() => setLinkAt(null)} />}
       {prompterHtml !== null && <Teleprompter title={doc.title} html={prompterHtml} onClose={() => setPrompterHtml(null)} />}

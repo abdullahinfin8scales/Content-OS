@@ -112,6 +112,14 @@ export function syncSoon() {
   soon(0);
 }
 
+/** Uploads these records (`kind:id`) and waits for it. False when the cloud can't be reached, or wouldn't take one. */
+export async function uploaded(keys: string[]): Promise<boolean> {
+  const waiting = async () => (await db.outbox.bulkGet(keys)).some(Boolean);
+  // A run that was already going may have started before the last change, and a teammate typing can queue another.
+  for (let i = 0; i < 4 && (await waiting()); i++) await syncNow();
+  return !(await waiting());
+}
+
 async function countFailed() {
   return db.outbox.filter((e) => !!e.error).count();
 }

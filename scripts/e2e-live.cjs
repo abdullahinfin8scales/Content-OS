@@ -1,7 +1,7 @@
 // Live documents end to end, in two browsers, against the real Supabase project:
 // typing shows on the other screen as it happens, cursors with names, title,
-// status, new documents, typing at the same time, offline typing, view only,
-// unsharing, and an outsider who tries to listen in. Three throwaway accounts
+// status, new documents, typing at the same time, offline typing, putting an older
+// version back, view only, unsharing, and an outsider who tries to listen in. Three throwaway accounts
 // (e2e-<run>-…@example.com), deleted at the end; the owner's data is never touched.
 //
 // Run: `npm run dev:cloud` (port 5174), then `node scripts/e2e-live.cjs`, with the
@@ -300,6 +300,37 @@ async function main() {
     await Promise.all([a, b].map((p) => body(p).waitFor({ timeout: 30000 })));
     await sleep(2500);
     check('Reloading both shows the same text, once', (await read(a)) === final && (await read(b)) === final, (await read(b)) === final ? undefined : [final, await read(a), await read(b)]);
+
+    /* ---------------- Bob breaks it, Ann puts the older version back ---------------- */
+    await body(b).click();
+    await b.keyboard.press('Control+a');
+    await b.keyboard.type('oops');
+    const broken = await sees(a, async (p) => (await read(p)) === 'oops');
+    check('Bob’s mistake shows on Ann’s screen', broken !== null, { ms: broken });
+    // Kept by the database once Bob's save arrives (a big deletion, so at once).
+    for (let i = 0; i < 40 && !(await sql(`select count(*)::int as n from public.doc_versions where owner_id = '${A.id}' and doc_id = '${docId}' and why = 'loss'`)[0].n); i++) await sleep(500);
+    await a.getByRole('button', { name: 'More', exact: true }).click();
+    await a.getByRole('menuitem', { name: 'Version history' }).click();
+    const versions = a.getByRole('dialog');
+    await versions.getByText('Before a large part was deleted').first().click();
+    await versions.locator('[data-version-text]').getByText('after the image').waitFor();
+    await shot(a, '5-version-history');
+    await versions.getByRole('button', { name: 'Restore this version' }).click();
+    await versions.waitFor({ state: 'detached', timeout: 20000 });
+    check('Ann restores the version from before it', (await read(a)) === final, (await read(a)) === final ? undefined : [final, await read(a)]);
+    const back = await sees(b, async (p) => (await read(p)) === final && (await body(p).locator('img').count()) === 1);
+    check('It comes back on Bob’s screen too, picture included', back !== null, { ms: back });
+    await b.keyboard.press('Control+End');
+    await b.keyboard.type(' bob again');
+    check('Bob can go on writing in it', (await seesText(a, 'bob again')) !== null);
+    for (let i = 0; i < 9; i++) await b.keyboard.press('Backspace');
+    await b.keyboard.press('Backspace');
+    await sees(a, async (p) => (await read(p)) === final);
+    const eve = createClient(SUPA, KEY, { auth: { persistSession: false } });
+    await eve.auth.signInWithPassword({ email: C.email, password: C.password });
+    const peek = await eve.rpc('doc_versions_list', { p_owner: A.id, p_doc: docId });
+    const table = await eve.from('doc_versions').select('id');
+    check('Someone without access gets no versions', !peek.error && peek.data.length === 0 && !!table.error, [peek.data, table.error?.code]);
 
     /* ---------------- who may listen, who may send ---------------- */
     const topic = `doc:${A.id}:${docId}`;

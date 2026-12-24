@@ -38,6 +38,7 @@ You sign in with one private account. Your posts are kept **in your browser** (f
 **Organising**
 - Unlimited spaces (icon and colour), nested folders, documents. Drag and drop to move. Right-click menus, inline rename and a Move dialog.
 - Trash with cascading delete, restore (including undo from the toast) and permanent delete.
+- **Version history** for every document: open it → ⋯ → **Version history**, read an older version, and restore it. See [Going back to an older version](#going-back-to-an-older-version).
 - ⌘K / Ctrl K command palette: searches titles, tags and the full text of every document, and runs commands.
 
 **Tracking**
@@ -104,6 +105,18 @@ Accounts are by invite only. The first account is the team admin.
 - **Working on the same document:** you see each other type as it happens. Round badges at the top show who has it open; each person's cursor carries their colour and, while they write, their name; the status bar says "Sara is writing…". You can both write at once, even in the same line, and nothing is overwritten. Undo only takes back your own typing. Viewers watch live too. If someone loses their connection, what they typed is merged in when they are back.
 - **Everything else** (new documents, titles, status, dates, sharing) shows up on the other screen within a couple of seconds, without reloading.
 
+### Going back to an older version
+
+1. Open the document → **⋯** → **Version history**.
+2. Pick a version on the right to read it. It says who wrote it and what came next, like "Before Sara's changes".
+3. **Restore this version.** It comes back for everyone who has the document open. What you had is kept as a version too, and the message offers **Undo**.
+
+- A version is kept each time someone starts editing (their first change in 10 minutes), every 10 minutes while they write, and right before a large part is deleted.
+- Title, text and pictures come back. Status, dates, platforms and tags stay as they are.
+- Everything is kept for a week. After that the ones made while writing go, and the rest stay for 90 days (at most 300 per document).
+- The document's owner and the people who can edit its space can see and restore versions; people with view-only access can't. It needs an internet connection.
+- Deleting a document for good deletes its versions.
+
 ## Your Instagram numbers
 
 - **Connect once:** Posts → **Connect Instagram**. The dialog lists every click. In short: a professional Instagram account (free), a free Meta app with the `instagram_manage_insights` box ticked, then paste the token it gives you. The token is kept encrypted in Supabase and never shown again.
@@ -151,6 +164,7 @@ By hand: unzip the artifact, then `gpg --decrypt infin8-db-YYYY-MM-DD.tar.gz.gpg
 - **Into a new Supabase project:** `psql "<new session pooler URL>" -f auth.sql`, then `-f schema.sql`, then `-f records.sql`. Then put back the one trigger that lives on Supabase's own `auth.users` table, which the export can't include (it gives every new account its team profile):
   `create trigger profiles_from_user after insert or update of email on auth.users for each row execute function public.profiles_from_user();`
   Also run `supabase/migrations/0004_live.sql` again: its two access rules for live documents sit on Supabase's own `realtime` schema, which the export can't include either. Without them everything still syncs, but once a minute instead of live.
+  Run `supabase/migrations/0007_doc_versions.sql` again as well (it takes back access rights a restore opens up).
   For the Instagram numbers: put the new project's address in the schedule at the end of `supabase/migrations/0005_metrics.sql`, run that file again and then `0006_team_dashboard.sql` (they also take back access rights a restore opens up; 0005 alone hides the numbers from the team), deploy `supabase/functions/instagram`, connect Instagram again in the app, and run `update public.ig_posts set thumb_path = null;` so the covers are fetched again.
   Then deploy `supabase/functions/invite`, and set `disable_signup` and the 24-hour link expiry again (CLAUDE.md → Accounts).
 - **Into the same project, after a bad delete:** restore only what is missing; ask Claude Code to do it with you, since devices that are signed in will sync the change.
